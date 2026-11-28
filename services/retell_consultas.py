@@ -93,14 +93,19 @@ def clasificar_consulta_sofia(llamada, agent_id):
     resumen = analisis.get("call_summary")
 
     if not isinstance(resumen, str) or not resumen.strip():
-        # Excepción limitada para un corte por el cliente: se exige detalle
-        # aportado por él y algún dato de contacto, nunca inventar resumen.
+        # Si el cliente cuelga después de dar un contacto, se registra el
+        # Caso aunque aún no alcance a describir el motivo. No inventarlo.
         motivo = datos.get("motivo_contacto")
         contacto_util = datos.get("telefono_cliente") or datos.get("email_cliente")
         if (llamada.get("disconnection_reason") == "user_hangup"
-                and isinstance(motivo, str) and motivo.strip()
                 and isinstance(contacto_util, str) and contacto_util.strip()):
-            resumen = "Consulta interrumpida. Motivo declarado: " + motivo.strip()[:500]
+            if isinstance(motivo, str) and motivo.strip():
+                resumen = "Consulta interrumpida. Motivo declarado: " + motivo.strip()[:500]
+            else:
+                resumen = (
+                    "Consulta interrumpida antes de indicar el motivo. "
+                    "El cliente dejó un medio de contacto; requiere seguimiento."
+                )
         else:
             return {
                 "estado": "revision",
@@ -143,6 +148,13 @@ def clasificar_consulta_sofia(llamada, agent_id):
             "motivo": "sin_medio_contacto",
         }
 
+    # Dejar constancia de los datos que el equipo debe recuperar.
+    faltantes = []
+    if not contacto["nombre_cliente"]:
+        faltantes.append("nombre_cliente")
+    if not contacto["motivo_contacto"]:
+        faltantes.append("motivo_contacto")
+
     # Identificar llamadas que terminaron incompletas.
     if resultado == "incompleto":
         resumen = (
@@ -160,9 +172,10 @@ def clasificar_consulta_sofia(llamada, agent_id):
         "prioridad_caso": prioridad,
         "resultado_atencion": resultado,
         "resumen": resumen,
+        "faltantes": faltantes,
         "finalizacion_anticipada": (
             llamada.get("disconnection_reason") == "user_hangup"
-            and (resumen.startswith("Consulta interrumpida.") or resultado == "incompleto")
+            and (resumen.startswith("Consulta interrumpida") or resultado == "incompleto")
         ),
         "contacto": contacto,
     }

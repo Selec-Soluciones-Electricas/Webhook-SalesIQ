@@ -69,11 +69,22 @@ def clasificar_postventa_sofia(llamada, agent_id):
 
     descripcion = limpiar("descripcion_problema", 2000)
 
+    # Una llamada interrumpida puede carecer de resumen y descripción,
+    # aun cuando el cliente ya haya entregado su teléfono o correo.
+    # No inventar el problema: dejarlo expresamente pendiente en el Caso.
+    corte_temprano = llamada.get("disconnection_reason") == "user_hangup"
+    contacto_util = limpiar("telefono_cliente") or limpiar("email_cliente")
     if not resumen and not descripcion:
-        return {
-            "estado": "revision",
-            "motivo": "detalle_postventa_ausente",
-        }
+        if not corte_temprano or not contacto_util:
+            return {
+                "estado": "revision",
+                "motivo": "detalle_postventa_ausente",
+            }
+        resumen = (
+            "Llamada de postventa finalizada anticipadamente. "
+            "El cliente dejó un medio de contacto, pero no alcanzó "
+            "a describir el problema. Se requiere seguimiento."
+        )
 
 
     # Validar informacion minima para registrar

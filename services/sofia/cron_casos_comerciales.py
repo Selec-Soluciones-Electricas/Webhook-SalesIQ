@@ -1,0 +1,91 @@
+"""Despacho separado y protegido de Casos reales de Sofia.
+
+Se activa solo con 3 flags, cutoff y lista única o aprobación explícita.
+El motor de casos piloto/auto-test permanece sin cambios.
+"""
+
+from services.sofia.casos_comerciales import (
+    configuracion_casos_comerciales, diagnosticar_campos_casos_comerciales,
+    registrar_caso_comercial, _clasificacion_valida,
+)
+
+
+def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=None, notificar=None):
+    cfg = configuracion_casos_comerciales()
+    if cfg.get("estado") != "autorizado":
+        return cfg
+    if not isinstance(resultado, dict) or resultado.get("estado") != "simulacion":
+        return {"estado": "bloqueado", "motivo": "resultado_invalido"}
+    postventas = resultado.get("postventas_detectadas")
+    consultas = resultado.get("consultas_detectadas")
+    if not isinstance(postventas, list) or not isinstance(consultas, list):
+        return {"estado": "bloqueado", "motivo": "listas_invalidas"}
+    lista = []
+    vistos = set()
+    for c in postventas + consultas:
+        if not isinstance(c, dict):
+            return {"estado": "bloqueado", "motivo": "caso_invalido"}
+        fecha = c.get("start_timestamp")
+        if type(fecha) is not int or fecha < cfg["inicio"]:
+            continue
+        if cfg["permitido"] and c.get("call_id") != cfg["permitido"]:
+            continue
+        if not _clasificacion_valida(c, cfg):
+            return {"estado": "bloqueado", "motivo": "caso_no_autorizado"}
+        if c["call_id"] in vistos:
+            return {"estado": "bloqueado", "motivo": "duplicado_en_lote"}
+        vistos.add(c["call_id"])
+        lista.append(c)
+    if not lista:
+        return {"estado": "casos_sin_nuevas", "recuento": {"creados": 0, "ya_registrados": 0}}
+    try:
+        preflight = (diagnosticar or diagnosticar_campos_casos_comerciales)()
+    except Exception:
+        return {"estado": "bloqueado", "motivo": "metadatos_inconclusos"}
+    if not isinstance(preflight, dict) or preflight.get("estado") != "listo":
+        return {"estado": "bloqueado", "motivo": "metadatos_casos_no_listos"}
+    lista.sort(key=lambda c: (c["start_timestamp"], c["call_id"]))
+    escritor = escribir or registrar_caso_comercial
+    avisador = notificar
+    resultado_mail = {"enviados": 0, "bloqueados": 0, "resultado_incierto": 0}
+    recuento = {"creados": 0, "ya_registrados": 0, "bloqueados": 0, "resultado_incierto": 0}
+    intentos = 0
+    pendientes = 0
+    for i, c in enumerate(lista):
+        if intentos >= cfg["maximo"]:
+            pendientes = len(lista) - i
+            break
+        try:
+            decision = escritor(c, autorizar=True, diagnosticar=lambda: preflight, configuracion=cfg)
+            estado = decision.get("estado") if isinstance(decision, dict) else "resultado_incierto"
+        except Exception:
+            decision = {}
+            estado = "resultado_incierto"
+        if estado == "ya_registrado":
+            recuento["ya_registrados"] += 1
+            continue
+        intentos += 1
+        if estado == "creado":
+            recuento["creados"] += 1
+            try:
+                if avisador is None:
+                    from services.sofia.notificaciones_casos_comerciales import notificar_caso_comercial_creado
+                    aviso = notificar_caso_comercial_creado(decision, c)
+                else:
+                    aviso = avisador(decision, c)
+                estado_mail = aviso.get("estado") if isinstance(aviso, dict) else "resultado_incierto"
+            except Exception:
+                estado_mail = "resultado_incierto"
+            if estado_mail == "enviado":
+                resultado_mail["enviados"] += 1
+            elif estado_mail == "resultado_incierto":
+                resultado_mail["resultado_incierto"] += 1
+            elif estado_mail != "desactivado":
+                resultado_mail["bloqueados"] += 1
+        elif estado == "resultado_incierto":
+            recuento["resultado_incierto"] += 1
+            break
+        else:
+            recuento["bloqueados"] += 1
+    return {"estado": "casos_comerciales_ejecutados", "recuento": recuento,
+            "correos": resultado_mail, "pendientes_por_continuar": pendientes}

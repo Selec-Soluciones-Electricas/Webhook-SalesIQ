@@ -98,8 +98,18 @@ def preparar_borrador_caso_consulta(clasificacion):
         else ""
     )
 
+    from services.sofia.encuesta_llamada import descripcion_encuesta
+
+    encuesta_texto = descripcion_encuesta(clasificacion.get("encuesta"))
+    corte = ("La llamada finalizó anticipadamente. Revisar los datos pendientes.\n\n"
+             if clasificacion.get("finalizacion_anticipada") else "")
+    faltantes = clasificacion.get("faltantes")
+    pendiente = ("Campos pendientes: " + ", ".join(faltantes) + "\n\n"
+                 if isinstance(faltantes, list) and faltantes else "")
+
     descripcion = (
         "Solicitud telefonica atendida por Sofia.\n\n"
+        f"{corte}{pendiente}"
         f"Call ID: {call_id}\n"
         f"Tipo de solicitud: {tipo}\n"
         f"Tipo de interlocutor: {interlocutor}\n"
@@ -107,6 +117,7 @@ def preparar_borrador_caso_consulta(clasificacion):
         f"Resultado de atencion: {resultado}\n\n"
         f"Resumen de la llamada:\n{resumen}\n\n"
         f"{seccion_contacto}"
+        f"{encuesta_texto}\n\n"
         "Registro generado automaticamente por Sofia."
     )
 

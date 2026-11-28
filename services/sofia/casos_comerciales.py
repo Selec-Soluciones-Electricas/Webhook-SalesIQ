@@ -1,0 +1,241 @@
+"""Casos comerciales de Sofia. Opt-in, separados del piloto de PRUEBA.
+
+No se escribe sin preflight de metadatos, clave única por Call ID y fecha.
+No se reintenta un POST de resultado incierto. Nunca actualiza Casos existentes.
+"""
+
+import os
+import re
+from datetime import datetime, timezone
+
+import requests
+
+from services.sofia.crm_produccion import obtener_conexion_produccion
+from services.retell_casos import preparar_borrador_caso_consulta
+
+BASE = "https://www.zohoapis.com/crm/v8"
+ID = re.compile(r"call_[A-Za-z0-9_-]{1,123}\Z")
+NUM = re.compile(r"[0-9]+\Z")
+CAMPO_UNICO = "ID_de_llamada_Retell"
+CAMPOS_REQUERIDOS = (
+    "Subject", "Status", "Case_Origin", "Description",
+    CAMPO_UNICO,
+)
+
+
+def activo(nombre):
+    return os.getenv(nombre, "false").strip().lower() == "true"
+
+
+def _bloqueado(motivo, estado="bloqueado"):
+    return {"estado": estado, "motivo": motivo}
+
+
+def configuracion_casos_comerciales():
+    if not all(activo(n) for n in (
+        "SOFIA_PROD_REAL_CASES_ENABLED", "SOFIA_PROD_REAL_CASES_WRITES_ENABLED",
+        "SOFIA_PROD_REAL_CASES_CRON_ENABLED",
+    )):
+        return {"estado": "desactivado"}
+    # Los escritores antiguos de prueba son incompatibles; cotizaciones
+    # comerciales sí pueden ejecutarse en paralelo en operación definitiva.
+    if any(activo(n) for n in (
+        "SOFIA_PROD_CRON_AUTO_ENABLED", "SOFIA_PROD_CRON_PILOT_ENABLED",
+        "SOFIA_PROD_CASES_WRITES_ENABLED", "SOFIA_PROD_CASES_MAILS_ENABLED",
+        "SOFIA_SANDBOX_CASES_WRITES_ENABLED", "SOFIA_SANDBOX_DEALS_WRITES_ENABLED",
+        "SOFIA_PROD_DEALS_WRITES_ENABLED",
+    )):
+        return _bloqueado("piloto_incompatible")
+    inicio = os.getenv("SOFIA_PROD_REAL_CASES_START_MS", "").strip()
+    maximo = os.getenv("SOFIA_PROD_REAL_CASES_MAX_PER_RUN", "1").strip()
+    if not re.fullmatch(r"[0-9]{13}", inicio) or not re.fullmatch(r"[1-5]", maximo):
+        return _bloqueado("fecha_o_limite_invalido")
+    ahora = int(datetime.now(timezone.utc).timestamp() * 1000)
+    inicio_ms = int(inicio)
+    if inicio_ms < 1795737600000 or inicio_ms > ahora + 300000:
+        return _bloqueado("fecha_inicio_invalida")
+    prueba = activo("SOFIA_PROD_REAL_CASES_TEST_ONLY")
+    permitido = os.getenv("SOFIA_PROD_REAL_CASES_ALLOWED_CALL_ID", "").strip()
+    if permitido and ID.fullmatch(permitido) is None:
+        return _bloqueado("call_id_permitido_invalido")
+    if prueba and not permitido:
+        return _bloqueado("prueba_requiere_call_id")
+    if not prueba and not permitido and not activo("SOFIA_PROD_REAL_CASES_ALL_CALLS_APPROVED"):
+        return _bloqueado("sin_aprobacion_produccion")
+    if not prueba and not (
+        activo("SOFIA_PROD_REAL_CASES_MAILS_ENABLED") and
+        activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED") and
+        activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED")
+    ):
+        return _bloqueado("destinatarios_reales_no_autorizados")
+    return {"estado": "autorizado", "inicio": inicio_ms, "ahora": ahora,
+            "maximo": int(maximo), "prueba": prueba, "permitido": permitido}
+
+
+def _conexion(conexion):
+    c = conexion if conexion is not None else obtener_conexion_produccion()
+    if not isinstance(c, dict) or c.get("base") != "https://www.zohoapis.com" or not (
+        callable(c.get("obtener_token")) and callable(c.get("http_get"))
+    ):
+        raise ValueError("conexion")
+    return c
+
+
+def diagnosticar_campos_casos_comerciales(*, conexion=None):
+    """Solo GET. Bloquea si el campo Call ID no es unico en Zoho CRM."""
+    try:
+        c = _conexion(conexion)
+        token = c["obtener_token"]()
+        if not isinstance(token, str) or not token:
+            return _bloqueado("token_no_disponible")
+        r = c["http_get"](BASE + "/settings/fields",
+            headers={"Authorization": "Zoho-oauthtoken " + token},
+            params={"module": "Cases"}, timeout=20, allow_redirects=False)
+        if r.status_code != 200:
+            return _bloqueado("metadatos_no_disponibles")
+        datos = r.json()
+        campos = datos.get("fields") if isinstance(datos, dict) else None
+        if not isinstance(campos, list) or not campos:
+            return _bloqueado("metadatos_invalidos")
+        indices = {f["api_name"]: f for f in campos
+                   if isinstance(f, dict) and isinstance(f.get("api_name"), str)}
+        if len(indices) != len(campos):
+            return _bloqueado("metadatos_invalidos")
+        requeridos = CAMPOS_REQUERIDOS + (("Registro_de_prueba_Sof_a",) if activo("SOFIA_PROD_REAL_CASES_TEST_ONLY") else ())
+        faltantes = [f for f in requeridos if f not in indices]
+        no_creables = [f for f in requeridos if f in indices and
+                       indices[f].get("operation_type", {}).get("api_create") is not True]
+        adicionales = [nombre for nombre, valor in indices.items()
+                       if valor.get("system_mandatory") is True and
+                       valor.get("operation_type", {}).get("api_create") is True and
+                       nombre not in requeridos]
+        unico = indices.get(CAMPO_UNICO, {}).get("unique")
+        falta_unicidad = not (unico is True or (isinstance(unico, dict) and bool(unico)))
+        return {
+            "estado": "listo" if not (faltantes or no_creables or adicionales or falta_unicidad) else "bloqueado",
+            "faltantes": faltantes, "no_creables": no_creables,
+            "obligatorios_extra": sorted(adicionales),
+            "sin_unicidad": [CAMPO_UNICO] if falta_unicidad else [],
+        }
+    except Exception:
+        return _bloqueado("metadatos_inconclusos")
+
+
+def _buscar_caso_unico(c, token, call_id):
+    """200 ambiguo jamás cuenta como ausencia; 204 significa ausencia."""
+    try:
+        r = c["http_get"](BASE + "/Cases/search",
+            headers={"Authorization": "Zoho-oauthtoken " + token},
+            params={"criteria": f"({CAMPO_UNICO}:equals:{call_id})",
+                    "fields": f"id,{CAMPO_UNICO}", "per_page": 200},
+            timeout=20, allow_redirects=False)
+        if r.status_code == 204:
+            return {"estado": "no_encontrado"}
+        if r.status_code != 200:
+            return _bloqueado("consulta_casos_inconclusa")
+        cuerpo = r.json()
+        filas = cuerpo.get("data") if isinstance(cuerpo, dict) else None
+        info = cuerpo.get("info") if isinstance(cuerpo, dict) else None
+        if not isinstance(filas, list) or not filas or not isinstance(info, dict) or info.get("more_records") is not False:
+            return _bloqueado("busqueda_casos_incompleta")
+        coincidencias = set()
+        for fila in filas:
+            if not isinstance(fila, dict):
+                return _bloqueado("fila_casos_invalida")
+            if fila.get(CAMPO_UNICO) != call_id:
+                continue
+            registro = str(fila.get("id") or "")
+            if NUM.fullmatch(registro) is None:
+                return _bloqueado("id_caso_invalido")
+            coincidencias.add(registro)
+        if len(coincidencias) == 1:
+            return {"estado": "ya_registrado", "case_id": next(iter(coincidencias))}
+        if len(coincidencias) > 1:
+            return _bloqueado("casos_duplicados")
+        return _bloqueado("busqueda_casos_sin_coincidencia_exacta")
+    except Exception:
+        return _bloqueado("busqueda_casos_inconclusa")
+
+
+def _clasificacion_valida(clasificacion, config):
+    if not isinstance(clasificacion, dict):
+        return False
+    call_id = clasificacion.get("call_id")
+    fecha = clasificacion.get("start_timestamp")
+    if not (isinstance(call_id, str) and ID.fullmatch(call_id)
+            and type(fecha) is int and config["inicio"] <= fecha <= config["ahora"] + 300000):
+        return False
+    if config["permitido"] and call_id != config["permitido"]:
+        return False
+    if (clasificacion.get("estado") != "candidata_caso"
+            or clasificacion.get("tipo_solicitud") not in ("postventa", "consulta")
+            or clasificacion.get("tipo") != clasificacion.get("tipo_solicitud")):
+        return False
+    contacto = clasificacion.get("contacto")
+    if not isinstance(contacto, dict) or not any(
+        isinstance(contacto.get(campo), str) and contacto[campo].strip()
+        for campo in ("email_cliente", "telefono_cliente")
+    ):
+        return False
+    return True
+
+
+def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
+                            http_post=None, diagnosticar=None, configuracion=None):
+    """Una sola creación con GET de verificación; nunca reintenta POST."""
+    if autorizar is not True:
+        return {"estado": "desactivado"}
+    cfg = configuracion if configuracion is not None else configuracion_casos_comerciales()
+    if cfg.get("estado") != "autorizado":
+        return cfg
+    if not _clasificacion_valida(clasificacion, cfg):
+        return _bloqueado("clasificacion_no_autorizada")
+    verificar = diagnosticar if diagnosticar is not None else diagnosticar_campos_casos_comerciales
+    try:
+        preflight = verificar()
+        if not isinstance(preflight, dict) or preflight.get("estado") != "listo":
+            return _bloqueado("metadatos_casos_no_listos")
+        borrador = preparar_borrador_caso_consulta(clasificacion)
+        campos = dict(borrador["campos_propuestos"])
+        call_id = clasificacion["call_id"]
+        if campos.get(CAMPO_UNICO) != call_id:
+            return _bloqueado("borrador_caso_inconsistente")
+        if cfg["prueba"]:
+            campos["Description"] = "[PRUEBA SOFIA]\n" + campos["Description"]
+            campos["Registro_de_prueba_Sof_a"] = True
+        c = _conexion(conexion)
+        token = c["obtener_token"]()
+        if not isinstance(token, str) or not token:
+            return _bloqueado("token_no_disponible")
+        previo = _buscar_caso_unico(c, token, call_id)
+        if previo["estado"] != "no_encontrado":
+            return previo
+        enviar = http_post if http_post is not None else requests.post
+        r = enviar(BASE + "/Cases",
+            headers={"Authorization": "Zoho-oauthtoken " + token,
+                     "Content-Type": "application/json"},
+            json={"data": [campos], "trigger": []}, timeout=20, allow_redirects=False)
+        if r.status_code not in (200, 201, 202):
+            return _bloqueado("post_caso_no_confirmado", "resultado_incierto")
+        cuerpo = r.json()
+        filas = cuerpo.get("data") if isinstance(cuerpo, dict) else None
+        fila = filas[0] if isinstance(filas, list) and len(filas) == 1 and isinstance(filas[0], dict) else {}
+        ident = str(fila.get("details", {}).get("id") or "") if isinstance(fila.get("details"), dict) else ""
+        if fila.get("code") != "SUCCESS" or fila.get("status") != "success" or NUM.fullmatch(ident) is None:
+            return _bloqueado("respuesta_caso_incierta", "resultado_incierto")
+        v = c["http_get"](BASE + "/Cases/" + ident,
+            headers={"Authorization": "Zoho-oauthtoken " + token},
+            params={"fields": f"id,{CAMPO_UNICO},Subject,Description"},
+            timeout=20, allow_redirects=False)
+        if v.status_code != 200:
+            return _bloqueado("caso_creado_sin_verificacion", "resultado_incierto")
+        comprobacion = v.json()
+        registros = comprobacion.get("data") if isinstance(comprobacion, dict) else None
+        if not isinstance(registros, list) or len(registros) != 1 or not isinstance(registros[0], dict):
+            return _bloqueado("caso_creado_sin_verificacion", "resultado_incierto")
+        caso = registros[0]
+        if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != call_id or caso.get("Subject") != campos["Subject"]:
+            return _bloqueado("caso_creado_inconsistente", "resultado_incierto")
+        return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"]}
+    except Exception:
+        return _bloqueado("caso_creacion_incierta", "resultado_incierto")

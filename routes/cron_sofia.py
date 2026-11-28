@@ -11,6 +11,16 @@ from utils.security import cron_autorizado
 def register_sofia_cron_routes(app):
 
 
+
+    @app.post("/cron/sofia/casos-comerciales/diagnostico-campos")
+    def diagnostico_campos_casos_comerciales():
+        # Diagnostico de Cases: solo metadatos, sin escrituras.
+        if not cron_autorizado():
+            return jsonify({"error": "No autorizado"}), 401
+        from services.sofia.casos_comerciales import diagnosticar_campos_casos_comerciales
+        respuesta = diagnosticar_campos_casos_comerciales()
+        return jsonify(respuesta), 200 if respuesta.get("estado") == "listo" else 409
+
     @app.post("/cron/sofia/comercial/diagnostico-campos")
     def diagnostico_campos_sofia_comercial():
         # Protegido con el secreto habitual del cron; solo GET a Zoho.
@@ -668,6 +678,26 @@ def register_sofia_cron_routes(app):
             current_app.logger.exception(
                 "[SOFIA PROD COMERCIAL] Fallo sin reintento automatico"
             )
+
+        # Casos comerciales reales: opt-in independiente de piloto.
+        # No escribe ni envia correos sin interruptores expresos.
+        try:
+            from services.sofia.cron_casos_comerciales import procesar_cron_casos_comerciales
+            casos_comerciales = procesar_cron_casos_comerciales(resultado)
+            if casos_comerciales.get("estado") == "casos_comerciales_ejecutados":
+                current_app.logger.warning(
+                    "[SOFIA CASOS COMERCIALES] Recuento=%s Correos=%s Pendientes=%s",
+                    casos_comerciales.get("recuento", {}),
+                    casos_comerciales.get("correos", {}),
+                    casos_comerciales.get("pendientes_por_continuar", 0),
+                )
+            elif casos_comerciales.get("estado") == "bloqueado":
+                current_app.logger.warning(
+                    "[SOFIA CASOS COMERCIALES] Bloqueado=%s",
+                    casos_comerciales.get("motivo", "sin_detalle"),
+                )
+        except Exception:
+            current_app.logger.exception("[SOFIA CASOS COMERCIALES] Excepcion sin reintentos")
 
         # 5. Cotizaciones Sandbox independientes de Casos.
         # El procesador antiguo permanece SIEMPRE en simulacion.

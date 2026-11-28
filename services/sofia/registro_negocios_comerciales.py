@@ -197,6 +197,20 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
         return _bloqueado("vinculos_invalidos")
     negocio["Closing_Date"] = (date.today() + timedelta(days=cfg["dias"])).isoformat()
 
+    # Anexar encuesta únicamente cuando Retell la haya recogido.
+    # No alterar productos, cuenta/contacto ni datos comerciales existentes.
+    from services.sofia.encuesta_llamada import (
+        extraer_encuesta_llamada, descripcion_encuesta,
+    )
+    encuesta = extraer_encuesta_llamada(llamada)
+    if encuesta.get("estado") != "sin_respuesta":
+        descripcion_anterior = negocio.get("Description")
+        if not isinstance(descripcion_anterior, str):
+            return _bloqueado("descripcion_invalida")
+        negocio["Description"] = (
+            descripcion_anterior + "\n\n" + descripcion_encuesta(encuesta)
+        )
+
     # Segundo barrido antes del único POST a Deals. No garantiza protección
     # entre procesos: para operar en real se requiere serialización/unique key.
     previo = _buscar_negocio_unico(conex_token, token, call_id)

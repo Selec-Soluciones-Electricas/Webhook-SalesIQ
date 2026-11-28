@@ -101,12 +101,31 @@ def clasificar_postventa_sofia(llamada, agent_id):
     if not descripcion:
         faltantes.append("descripcion_problema")
 
-    if faltantes:
+    # Aceptar postventas incompletas cuando exista
+    # un medio de contacto y detalle del problema.
+    if "telefono_o_email" in faltantes:
         return {
             "estado": "revision",
-            "motivo": "datos_postventa_incompletos",
+            "motivo": "sin_medio_contacto",
             "faltantes": faltantes,
         }
+
+    if faltantes:
+        aviso = (
+            "DATOS PENDIENTES DE RECOPILAR: "
+            + ", ".join(faltantes)
+            + "."
+        )
+
+        if limpiar("resultado_atencion") == "incompleto":
+            aviso = (
+                "LLAMADA FINALIZADA ANTES DE COMPLETAR "
+                "LA RECOPILACION DE DATOS.\n"
+                + aviso
+            )
+
+        resumen = aviso + "\n\n" + (resumen or descripcion)
+
 
     contacto = {
         "nombre_cliente": limpiar("nombre_cliente"),
@@ -127,5 +146,11 @@ def clasificar_postventa_sofia(llamada, agent_id):
         "tipo_interlocutor": "cliente",
         "resultado_atencion": limpiar("resultado_atencion"),
         "resumen": resumen or descripcion,
+        "faltantes": faltantes,
+        "incompleta": bool(faltantes),
+        "finalizacion_anticipada": (
+            llamada.get("disconnection_reason") == "user_hangup"
+            and bool(faltantes)
+        ),
         "contacto": contacto,
     }

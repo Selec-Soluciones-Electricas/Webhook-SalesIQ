@@ -503,10 +503,12 @@ def procesar_pendientes_sofia(
                 isinstance(postventa, dict)
                 and postventa.get("estado") == "candidata_caso"
             ):
+                from services.sofia.encuesta_llamada import extraer_encuesta_llamada
                 postventas_detectadas.append({
                     **postventa,
                     "tipo": "postventa",
                     "start_timestamp": llamada.get("start_timestamp"),
+                    "encuesta": extraer_encuesta_llamada(llamada),
                 })
 
             else:
@@ -548,10 +550,12 @@ def procesar_pendientes_sofia(
                 isinstance(consulta, dict)
                 and consulta.get("estado") == "candidata_caso"
             ):
+                from services.sofia.encuesta_llamada import extraer_encuesta_llamada
                 consultas_detectadas.append({
                     **consulta,
                     "tipo": "consulta",
                     "start_timestamp": llamada.get("start_timestamp"),
+                    "encuesta": extraer_encuesta_llamada(llamada),
                 })
 
             else:

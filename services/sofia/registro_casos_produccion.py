@@ -210,7 +210,7 @@ def procesar_caso_prueba_desde_clasificacion(clasificacion):
 
         campos = borrador["campos_propuestos"]
 
-        if campos.get("Case_Origin") != "Teléfono":
+        if campos.get("Case_Origin") != "Phone":
             raise ValueError("Origen de Caso invalido")
 
     except (ValueError, TypeError, KeyError):

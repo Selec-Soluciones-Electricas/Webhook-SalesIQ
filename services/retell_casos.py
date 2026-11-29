@@ -125,7 +125,7 @@ def preparar_borrador_caso_consulta(clasificacion):
     campos = {
         "Subject": asunto,
         "Status": "New",
-        "Case_Origin": "Teléfono",
+        "Case_Origin": "Phone",
         "ID_de_llamada_Retell": call_id,
         "Description": descripcion,
     }
@@ -315,7 +315,7 @@ def preparar_solicitud_creacion_caso_consulta(decision):
         or campos.get("Subject") not in asuntos_validos
         or campos.get("ID_de_llamada_Retell") != call_id
         or campos.get("Status") != "New"
-        or campos.get("Case_Origin") != "Tel\u00e9fono"
+        or campos.get("Case_Origin") != "Phone"
         or not isinstance(campos.get("Description"), str)
         or not campos["Description"].strip()
     ):
@@ -1004,7 +1004,7 @@ def ejecutar_creacion_caso_consulta_controlada(
     if (
         campos.get("Subject") not in asuntos_validos
         or campos.get("Status") != "New"
-        or campos.get("Case_Origin") != "Tel\u00e9fono"
+        or campos.get("Case_Origin") != "Phone"
         or solicitud["payload"].get("trigger") != []
     ):
         return bloqueado("campos_inconsistentes")

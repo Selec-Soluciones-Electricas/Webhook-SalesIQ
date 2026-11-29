@@ -112,7 +112,7 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
         unico = indices.get(CAMPO_UNICO, {}).get("unique")
         falta_unicidad = not (unico is True or (isinstance(unico, dict) and bool(unico)))
         opciones = {}
-        for nombre in ("Status", "Case_Origin"):
+        for nombre in ("Status", "Case_Origin", "Priority"):
             valores = indices.get(nombre, {}).get("pick_list_values")
             if not isinstance(valores, list):
                 opciones[nombre] = []
@@ -132,6 +132,38 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
         }
     except Exception:
         return _bloqueado("metadatos_inconclusos")
+
+
+def _ajustar_prioridad_caso(campos, preflight):
+    """Usa exclusivamente el valor API confirmado por Zoho.
+
+    Priority es opcional: si sus opciones no están verificadas, la prioridad
+    permanece en Description y se omite el campo para no bloquear el Caso.
+    """
+    valor = campos.get("Priority")
+    if valor is None:
+        return campos
+    equivalencias = {
+        "Alto": {"alto", "alta", "high"},
+        "Medio": {"medio", "media", "medium"},
+        "Bajo": {"bajo", "baja", "low"},
+    }
+    candidatos = equivalencias.get(valor, set())
+    opciones = preflight.get("opciones", {}).get("Priority") if isinstance(preflight, dict) else None
+    if isinstance(opciones, list) and candidatos:
+        for opcion in opciones:
+            if not isinstance(opcion, dict):
+                continue
+            interno = opcion.get("interno")
+            visible = opcion.get("visible")
+            if not isinstance(interno, str) or not interno.strip() or interno == "-None-":
+                continue
+            if (interno.casefold() in candidatos or
+                    isinstance(visible, str) and visible.casefold() in candidatos):
+                campos["Priority"] = interno
+                return campos
+    campos.pop("Priority", None)
+    return campos
 
 
 def _buscar_caso_unico(c, token, call_id):
@@ -210,6 +242,7 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
             return _bloqueado("metadatos_casos_no_listos")
         borrador = preparar_borrador_caso_consulta(clasificacion)
         campos = dict(borrador["campos_propuestos"])
+        _ajustar_prioridad_caso(campos, preflight)
         call_id = clasificacion["call_id"]
         if campos.get(CAMPO_UNICO) != call_id:
             return _bloqueado("borrador_caso_inconsistente")

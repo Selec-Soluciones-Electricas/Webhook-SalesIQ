@@ -4,10 +4,18 @@ Se activa solo con 3 flags, cutoff y lista única o aprobación explícita.
 El motor de casos piloto/auto-test permanece sin cambios.
 """
 
+import logging
+import re
+
 from services.sofia.casos_comerciales import (
     configuracion_casos_comerciales, diagnosticar_campos_casos_comerciales,
     registrar_caso_comercial, _clasificacion_valida,
 )
+
+
+def _motivo_seguro(respuesta):
+    motivo = respuesta.get("motivo") if isinstance(respuesta, dict) else None
+    return motivo if isinstance(motivo, str) and re.fullmatch(r"[a-z0-9_]{1,80}", motivo) else "sin_codigo"
 
 
 def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=None, notificar=None):
@@ -80,12 +88,28 @@ def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=No
                 resultado_mail["enviados"] += 1
             elif estado_mail == "resultado_incierto":
                 resultado_mail["resultado_incierto"] += 1
+                logging.getLogger(__name__).warning(
+                    "[SOFIA CASOS CORREO] resultado_incierto motivo=%s",
+                    _motivo_seguro(aviso),
+                )
             elif estado_mail != "desactivado":
                 resultado_mail["bloqueados"] += 1
+                logging.getLogger(__name__).warning(
+                    "[SOFIA CASOS CORREO] bloqueado motivo=%s",
+                    _motivo_seguro(aviso),
+                )
         elif estado == "resultado_incierto":
             recuento["resultado_incierto"] += 1
+            logging.getLogger(__name__).warning(
+                "[SOFIA CASOS BLOQUEO] resultado_incierto motivo=%s",
+                _motivo_seguro(decision),
+            )
             break
         else:
             recuento["bloqueados"] += 1
+            logging.getLogger(__name__).warning(
+                "[SOFIA CASOS BLOQUEO] bloqueado motivo=%s",
+                _motivo_seguro(decision),
+            )
     return {"estado": "casos_comerciales_ejecutados", "recuento": recuento,
             "correos": resultado_mail, "pendientes_por_continuar": pendientes}

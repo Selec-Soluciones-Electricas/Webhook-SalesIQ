@@ -111,11 +111,24 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
                        nombre not in requeridos]
         unico = indices.get(CAMPO_UNICO, {}).get("unique")
         falta_unicidad = not (unico is True or (isinstance(unico, dict) and bool(unico)))
+        opciones = {}
+        for nombre in ("Status", "Case_Origin"):
+            valores = indices.get(nombre, {}).get("pick_list_values")
+            if not isinstance(valores, list):
+                opciones[nombre] = []
+                continue
+            opciones[nombre] = [
+                {"visible": v.get("display_value"),
+                 "interno": v.get("actual_value")}
+                for v in valores
+                if isinstance(v, dict) and v.get("type") != "unused"
+            ]
         return {
             "estado": "listo" if not (faltantes or no_creables or adicionales or falta_unicidad) else "bloqueado",
             "faltantes": faltantes, "no_creables": no_creables,
             "obligatorios_extra": sorted(adicionales),
             "sin_unicidad": [CAMPO_UNICO] if falta_unicidad else [],
+            "opciones": opciones,
         }
     except Exception:
         return _bloqueado("metadatos_inconclusos")

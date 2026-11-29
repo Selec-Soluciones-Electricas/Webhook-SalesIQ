@@ -213,8 +213,14 @@ def _clasificacion_valida(clasificacion, config):
     if config["permitido"] and call_id != config["permitido"]:
         return False
     if (clasificacion.get("estado") != "candidata_caso"
-            or clasificacion.get("tipo_solicitud") not in ("postventa", "consulta")
-            or clasificacion.get("tipo") != clasificacion.get("tipo_solicitud")):
+            or clasificacion.get("tipo_solicitud") not in (
+                "postventa", "consulta", "cotizacion_incompleta",
+            ) or clasificacion.get("tipo") != clasificacion.get("tipo_solicitud")):
+        return False
+    if clasificacion["tipo"] == "cotizacion_incompleta" and (
+            clasificacion.get("finalizacion_anticipada") is not True
+            or not isinstance(clasificacion.get("faltantes"), list)
+            or not clasificacion["faltantes"]):
         return False
     contacto = clasificacion.get("contacto")
     if not isinstance(contacto, dict) or not any(
@@ -240,7 +246,13 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         preflight = verificar()
         if not isinstance(preflight, dict) or preflight.get("estado") != "listo":
             return _bloqueado("metadatos_casos_no_listos")
-        borrador = preparar_borrador_caso_consulta(clasificacion)
+        if clasificacion["tipo"] == "cotizacion_incompleta":
+            from services.sofia.cotizaciones_interrumpidas import (
+                preparar_borrador_caso_cotizacion_interrumpida,
+            )
+            borrador = preparar_borrador_caso_cotizacion_interrumpida(clasificacion)
+        else:
+            borrador = preparar_borrador_caso_consulta(clasificacion)
         campos = dict(borrador["campos_propuestos"])
         _ajustar_prioridad_caso(campos, preflight)
         call_id = clasificacion["call_id"]

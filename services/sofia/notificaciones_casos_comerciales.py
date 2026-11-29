@@ -43,7 +43,18 @@ def _destinatarios(tipo, prueba):
     if not (_activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED") and
             _activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED")):
         return None
-    nombres = ("DEIVYS", "CAROLINA", "LUIS") if tipo == "postventa" else ("PATRICIO", "CAROLINA", "LUIS")
+    if tipo == "cotizacion_incompleta":
+        # Destino comercial independiente: nunca reutilizar destinatarios
+        # de postventa o consultas sin autorizacion explicita.
+        correo = os.getenv("SOFIA_MAIL_COMERCIAL_SEGUIMIENTO", "").strip()
+        return ([{"email": correo, "user_name": "Seguimiento comercial"}]
+                if EMAIL.fullmatch(correo) else None)
+    if tipo == "postventa":
+        nombres = ("DEIVYS", "CAROLINA", "LUIS")
+    elif tipo == "consulta":
+        nombres = ("PATRICIO", "CAROLINA", "LUIS")
+    else:
+        return None
     correos = [os.getenv("SOFIA_MAIL_" + n, "").strip() for n in nombres]
     if any(EMAIL.fullmatch(c) is None for c in correos) or len({c.lower() for c in correos}) != 3:
         return None
@@ -61,7 +72,7 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
     caso_id = str(decision.get("case_id") or "")
     tipo = clasificacion.get("tipo_solicitud")
     prueba = decision.get("prueba")
-    if not isinstance(call_id, str) or ID.fullmatch(call_id) is None or NUM.fullmatch(caso_id) is None or tipo not in ("postventa", "consulta") or type(prueba) is not bool:
+    if not isinstance(call_id, str) or ID.fullmatch(call_id) is None or NUM.fullmatch(caso_id) is None or tipo not in ("postventa", "consulta", "cotizacion_incompleta") or type(prueba) is not bool:
         return {"estado": "bloqueado", "motivo": "identificadores_invalidos"}
     destinos = _destinatarios(tipo, prueba)
     from_email = os.getenv("SOFIA_PROD_REAL_CASES_MAIL_FROM", "").strip()

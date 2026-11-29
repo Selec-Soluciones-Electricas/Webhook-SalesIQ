@@ -434,6 +434,7 @@ def procesar_pendientes_sofia(
 
     candidatas = []
     revisiones_detectadas = []
+    cotizaciones_interrumpidas_detectadas = []
     postventas_detectadas = []
     consultas_detectadas = []
     consultas_en_revision = []
@@ -471,6 +472,18 @@ def procesar_pendientes_sofia(
 
             if not isinstance(faltantes, list):
                 faltantes = []
+
+            # Una cotizacion incompleta no se convierte en Negocio.
+            # Si el cliente colgo y dejó contacto valido, pasa a seguimiento.
+            if clasificacion.get("motivo") == "datos_incompletos":
+                from services.sofia.cotizaciones_interrumpidas import (
+                    clasificar_cotizacion_interrumpida,
+                )
+                parcial = clasificar_cotizacion_interrumpida(
+                    llamada, agente_autorizado, faltantes,
+                )
+                if parcial.get("estado") == "candidata_caso":
+                    cotizaciones_interrumpidas_detectadas.append(parcial)
 
             revisiones_detectadas.append({
                 "call_id": (
@@ -870,6 +883,9 @@ def procesar_pendientes_sofia(
             revisiones_detectadas
         ),
         "revisiones_detectadas": revisiones_detectadas,
+
+        "cotizaciones_interrumpidas_detectadas": cotizaciones_interrumpidas_detectadas,
+        "total_cotizaciones_interrumpidas_detectadas": len(cotizaciones_interrumpidas_detectadas),
 
         "total_postventas_detectadas": len(
             postventas_detectadas

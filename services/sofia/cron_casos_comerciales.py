@@ -26,11 +26,15 @@ def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=No
         return {"estado": "bloqueado", "motivo": "resultado_invalido"}
     postventas = resultado.get("postventas_detectadas")
     consultas = resultado.get("consultas_detectadas")
-    if not isinstance(postventas, list) or not isinstance(consultas, list):
+    # Compatible con procesadores previos que aun no entregaban esta lista.
+    cotizaciones_interrumpidas = resultado.get("cotizaciones_interrumpidas_detectadas", [])
+    if not all(isinstance(x, list) for x in (
+        postventas, consultas, cotizaciones_interrumpidas,
+    )):
         return {"estado": "bloqueado", "motivo": "listas_invalidas"}
     lista = []
     vistos = set()
-    for c in postventas + consultas:
+    for c in postventas + consultas + cotizaciones_interrumpidas:
         if not isinstance(c, dict):
             return {"estado": "bloqueado", "motivo": "caso_invalido"}
         fecha = c.get("start_timestamp")
@@ -40,6 +44,12 @@ def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=No
             continue
         if not _clasificacion_valida(c, cfg):
             return {"estado": "bloqueado", "motivo": "caso_no_autorizado"}
+        # Sin destinatario comercial aprobado, no crear Casos de este tipo
+        # en modo definitivo: nunca dejar una oportunidad sin aviso.
+        if c["tipo"] == "cotizacion_incompleta" and not cfg["prueba"]:
+            from services.sofia.notificaciones_casos_comerciales import _destinatarios
+            if not _destinatarios("cotizacion_incompleta", False):
+                return {"estado": "bloqueado", "motivo": "comercial_sin_destinatario"}
         if c["call_id"] in vistos:
             return {"estado": "bloqueado", "motivo": "duplicado_en_lote"}
         vistos.add(c["call_id"])

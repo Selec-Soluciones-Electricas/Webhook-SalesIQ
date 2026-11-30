@@ -218,7 +218,7 @@ def _clasificacion_valida(clasificacion, config):
             ) or clasificacion.get("tipo") != clasificacion.get("tipo_solicitud")):
         return False
     if clasificacion["tipo"] == "cotizacion_incompleta" and (
-            clasificacion.get("finalizacion_anticipada") is not True
+            type(clasificacion.get("finalizacion_anticipada")) is not bool
             or not isinstance(clasificacion.get("faltantes"), list)
             or not clasificacion["faltantes"]):
         return False

@@ -107,9 +107,13 @@ class DetectarInterrupcion(unittest.TestCase):
         l = llamada({'telefono_cliente': '111111111', 'email_cliente': ''})
         self.assertEqual(clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])['estado'], 'revision')
 
-    def test_no_hangup_no_caso(self):
+    def test_fin_normal_incompleto_genera_seguimiento(self):
         l = llamada(disconnection_reason='agent_hangup')
-        self.assertEqual(clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])['estado'], 'revision')
+        resultado = clasificar_cotizacion_interrumpida(
+            l, AGENT, ['rut_cliente']
+        )
+        self.assertEqual(resultado['estado'], 'candidata_caso')
+        self.assertIs(resultado['finalizacion_anticipada'], False)
 
     def test_otro_agente_no_caso(self):
         self.assertEqual(clasificar_cotizacion_interrumpida(llamada(), 'agent_otro', ['rut_cliente'])['estado'], 'revision')
@@ -136,9 +140,9 @@ class DetectarInterrupcion(unittest.TestCase):
         self.assertIn('Productos declarados', campos['Description'])
         self.assertIn('REQUIERE SEGUIMIENTO', campos['Description'])
 
-    def test_clasificacion_rechaza_caso_sin_finalizacion_anticipada(self):
+    def test_clasificacion_acepta_caso_con_fin_normal(self):
         dato = {**cls(), 'finalizacion_anticipada': False}
-        self.assertFalse(_clasificacion_valida(dato, config()))
+        self.assertTrue(_clasificacion_valida(dato, config()))
 
     def test_ruta_real_de_procesador_separa_de_negocios(self):
         historial = {'llamadas': [llamada()], 'paginas': 1, 'completa': True}

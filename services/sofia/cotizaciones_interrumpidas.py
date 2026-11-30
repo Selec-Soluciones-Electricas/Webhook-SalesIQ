@@ -20,7 +20,7 @@ def _dato(datos, campo, limite=200):
 
 
 def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
-    """Solamente cotizaciones telefónicas terminadas por el cliente e incompletas.
+    """Cotizaciones incompletas finalizadas por cliente o agente.
 
     Nunca deduce el tipo desde un transcript ni inventa un dato obligatorio.
     """
@@ -28,7 +28,7 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
     if (not isinstance(llamada, dict) or llamada.get("agent_id") != agente
             or llamada.get("call_type") != "phone_call"
             or llamada.get("call_status") != "ended"
-            or llamada.get("disconnection_reason") != "user_hangup"):
+            or llamada.get("disconnection_reason") not in ("user_hangup", "agent_hangup")):
         return revision
     call_id = llamada.get("call_id")
     fecha = llamada.get("start_timestamp")
@@ -60,7 +60,11 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
     }
     resumen = analisis.get("call_summary")
     if not isinstance(resumen, str) or not resumen.strip():
-        resumen = "El cliente inició una cotización y cortó antes de completar la solicitud."
+        resumen = (
+            "El cliente corto antes de completar la cotizacion."
+            if llamada["disconnection_reason"] == "user_hangup"
+            else "La llamada termino con datos pendientes para cotizar."
+        )
     else:
         resumen = resumen.strip()[:4000]
     return {
@@ -71,7 +75,7 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
         "start_timestamp": fecha,
         "tipo_interlocutor": "cliente",
         "resultado_atencion": "incompleto",
-        "finalizacion_anticipada": True,
+        "finalizacion_anticipada": llamada["disconnection_reason"] == "user_hangup",
         "resumen": resumen,
         "contacto": contacto,
         "faltantes": [str(f)[:100] for f in faltantes if isinstance(f, str) and f.strip()][:25],
@@ -84,7 +88,7 @@ def preparar_borrador_caso_cotizacion_interrumpida(clasificacion):
             or clasificacion.get("estado") != "candidata_caso"
             or clasificacion.get("tipo_solicitud") != "cotizacion_incompleta"
             or clasificacion.get("tipo") != "cotizacion_incompleta"
-            or clasificacion.get("finalizacion_anticipada") is not True):
+            or type(clasificacion.get("finalizacion_anticipada")) is not bool):
         raise ValueError("clasificacion_invalida")
     call_id = clasificacion.get("call_id")
     contacto = clasificacion.get("contacto")
@@ -98,7 +102,9 @@ def preparar_borrador_caso_cotizacion_interrumpida(clasificacion):
     asunto = "SOFIA_COTIZACION_INCOMPLETA_" + huella
     partes = [
         "SOLICITUD DE COTIZACION INCOMPLETA - REQUIERE SEGUIMIENTO.",
-        "El cliente colgó antes de completar la solicitud. NO es una cotización válida.",
+        ("El cliente corto antes de completar la solicitud. NO es una cotizacion valida."
+         if clasificacion["finalizacion_anticipada"]
+         else "La llamada termino con datos pendientes. NO es una cotizacion valida."),
         "Call ID: " + call_id,
         "Datos pendientes: " + ", ".join(str(x)[:100] for x in faltantes),
     ]

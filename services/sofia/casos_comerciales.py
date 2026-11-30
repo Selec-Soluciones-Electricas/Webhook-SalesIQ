@@ -330,5 +330,15 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != call_id or caso.get("Subject") != campos["Subject"]:
             return _bloqueado("caso_creado_inconsistente", "resultado_incierto")
         return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"]}
-    except Exception:
+    except Exception as exc:
+        import logging
+        marco = exc.__traceback__
+        while marco and marco.tb_next:
+            marco = marco.tb_next
+        logging.getLogger(__name__).error(
+            "[SOFIA ERROR CASO] tipo=%s funcion=%s linea=%s",
+            type(exc).__name__,
+            marco.tb_frame.f_code.co_name if marco else "desconocida",
+            marco.tb_lineno if marco else 0,
+        )
         return _bloqueado("caso_creacion_incierta", "resultado_incierto")

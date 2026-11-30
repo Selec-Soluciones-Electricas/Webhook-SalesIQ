@@ -175,6 +175,17 @@ def resolver_clientes_cotizacion_comercial(
     conexion["obtener_token"] = lambda: token
     cuenta = buscar_cuenta_por_rut(rut, conexion=conexion)
     if cuenta.get("estado") not in ("encontrado", "no_encontrado"):
+        import logging
+        motivo = cuenta.get("motivo") if isinstance(cuenta, dict) else None
+        if not (
+            isinstance(motivo, str)
+            and 0 < len(motivo) <= 80
+            and all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in motivo)
+        ):
+            motivo = "no_informado"
+        logging.getLogger(__name__).error(
+            "[SOFIA ERROR CUENTA] motivo=%s", motivo
+        )
         return _bloquear("cuenta_no_verificable")
     account_id = cuenta.get("account_id")
     contact_id = None

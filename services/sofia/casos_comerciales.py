@@ -58,7 +58,30 @@ def configuracion_casos_comerciales():
     permitido = os.getenv("SOFIA_PROD_REAL_CASES_ALLOWED_CALL_ID", "").strip()
     if permitido and ID.fullmatch(permitido) is None:
         return _bloqueado("call_id_permitido_invalido")
-    if prueba and not permitido:
+    demo_auto = activo("SOFIA_PROD_REAL_CASES_DEMO_AUTO_ENABLED")
+    if demo_auto:
+        vencimiento = os.getenv(
+            "SOFIA_PROD_REAL_CASES_DEMO_EXPIRES_MS", ""
+        ).strip()
+        if not (
+            prueba
+            and not permitido
+            and maximo == "1"
+            and activo("SOFIA_PROD_REAL_CASES_MAILS_ENABLED")
+            and not activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED")
+            and not activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED")
+            and os.getenv(
+                "SOFIA_PROD_REAL_CASES_MAIL_TEST_TO", ""
+            ).strip().lower() == "ederth@selec.cl"
+        ):
+            return _bloqueado("demo_configuracion_insegura")
+        if (
+            not re.fullmatch(r"[0-9]{13}", vencimiento)
+            or not inicio_ms < ahora < int(vencimiento)
+            or int(vencimiento) > inicio_ms + 8 * 60 * 60 * 1000
+        ):
+            return _bloqueado("demo_ventana_invalida")
+    elif prueba and not permitido:
         return _bloqueado("prueba_requiere_call_id")
     if not prueba and not permitido and not activo("SOFIA_PROD_REAL_CASES_ALL_CALLS_APPROVED"):
         return _bloqueado("sin_aprobacion_produccion")

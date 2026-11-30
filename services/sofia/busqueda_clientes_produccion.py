@@ -42,7 +42,7 @@ def _consultar(conexion, token, modulo, params):
     if not isinstance(datos, dict) or not isinstance(datos.get("data"), list):
         return {"estado": "bloqueado", "motivo": "respuesta_invalida"}
     info = datos.get("info") or {}
-    if not isinstance(info, dict) or info.get("more_records") is True:
+    if not isinstance(info, dict) or info.get("more_records") is not False:
         return {"estado": "bloqueado", "motivo": "busqueda_incompleta"}
     return {"estado": "ok", "registros": datos["data"]}
 
@@ -89,8 +89,10 @@ def buscar_cuenta_por_rut(rut, *, conexion=None):
             return {"estado": "bloqueado", "motivo": "rut_duplicado"}
         if len(coincidencias) == 1:
             return {"estado": "encontrado", "account_id": next(iter(coincidencias))}
-        if resultados:
-            return {"estado": "bloqueado", "motivo": "resultados_sin_coincidencia_exacta"}
+        # Las respuestas de busqueda fueron completas y no hubo
+        # ninguna coincidencia exacta con el RUT normalizado.
+        # Los resultados parciales de Zoho no son coincidencias.
+        # La unicidad de Billing_Code sigue protegiendo la creacion.
         # Esto es una ausencia en búsquedas conocidas, no certifica unicidad global.
         return {"estado": "no_encontrado", "account_id": None}
     except Exception:

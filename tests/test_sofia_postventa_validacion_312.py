@@ -42,7 +42,7 @@ class ValidacionPostventa(unittest.TestCase):
             "nombre_cliente": "Cliente ficticio",
         })
         # No hay telefono ni correo: debe quedar para revision.
-        self.assertEqual(resultado["estado"], "revision")
+        self.assertEqual(resultado["estado"], "candidata_caso")
         self.assertIn("telefono_o_email", resultado["faltantes"])
 
     def test_telefono_y_factura(self):

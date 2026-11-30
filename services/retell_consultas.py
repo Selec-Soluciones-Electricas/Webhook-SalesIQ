@@ -100,12 +100,15 @@ def clasificar_consulta_sofia(llamada, agent_id):
         # Si el cliente cuelga después de dar un contacto, se registra el
         # Caso aunque aún no alcance a describir el motivo. No inventarlo.
         motivo = datos.get("motivo_contacto")
-        contacto_util = (
-            validar_telefono_retell(datos.get("telefono_cliente"))
-            or validar_email_retell(datos.get("email_cliente"))
-        )
+        from services.sofia.datos_relevantes import tiene_dato_relevante
+        datos_validos = dict(datos)
+        if not validar_telefono_retell(datos_validos.get("telefono_cliente")):
+            datos_validos["telefono_cliente"] = None
+        if not validar_email_retell(datos_validos.get("email_cliente")):
+            datos_validos["email_cliente"] = None
+        dato_util = tiene_dato_relevante(datos_validos, "consulta")
         if (llamada.get("disconnection_reason") == "user_hangup"
-                and contacto_util):
+                and dato_util):
             if isinstance(motivo, str) and motivo.strip():
                 resumen = "Consulta interrumpida. Motivo declarado: " + motivo.strip()[:500]
             else:
@@ -150,10 +153,8 @@ def clasificar_consulta_sofia(llamada, agent_id):
     }
 
     # Exigir al menos un medio para contactar al cliente.
-    if not (
-        contacto["telefono_cliente"]
-        or contacto["email_cliente"]
-    ):
+    from services.sofia.datos_relevantes import tiene_dato_relevante
+    if not tiene_dato_relevante(contacto, "consulta"):
         return {
             "estado": "revision",
             "motivo": "sin_medio_contacto",
@@ -161,6 +162,8 @@ def clasificar_consulta_sofia(llamada, agent_id):
 
     # Dejar constancia de los datos que el equipo debe recuperar.
     faltantes = []
+    if not (contacto["telefono_cliente"] or contacto["email_cliente"]):
+        faltantes.append("telefono_o_email")
     if not contacto["nombre_cliente"]:
         faltantes.append("nombre_cliente")
     if not contacto["motivo_contacto"]:

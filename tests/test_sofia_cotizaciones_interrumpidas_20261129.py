@@ -101,11 +101,13 @@ class DetectarInterrupcion(unittest.TestCase):
 
     def test_no_contacto_no_caso(self):
         l = llamada({'telefono_cliente': '', 'email_cliente': ''})
-        self.assertEqual(clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])['estado'], 'revision')
+        self.assertEqual(clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])['estado'], 'candidata_caso')
 
     def test_telefono_invalido_no_es_contacto(self):
         l = llamada({'telefono_cliente': '111111111', 'email_cliente': ''})
-        self.assertEqual(clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])['estado'], 'revision')
+        r = clasificar_cotizacion_interrumpida(l, AGENT, ['rut_cliente'])
+        self.assertEqual(r['estado'], 'candidata_caso')
+        self.assertIsNone(r['contacto']['telefono_cliente'])
 
     def test_fin_normal_incompleto_genera_seguimiento(self):
         l = llamada(disconnection_reason='agent_hangup')

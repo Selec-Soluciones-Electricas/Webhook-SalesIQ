@@ -53,7 +53,9 @@ def test_ambos_contactos_invalidos(tipo, funcion):
         llamada(tipo, "111111111", "correo-invalido"),
         AGENTE,
     )
-    assert r["estado"] == "revision"
+    assert r["estado"] == "candidata_caso"
+    assert r["contacto"]["telefono_cliente"] is None
+    assert r["contacto"]["email_cliente"] is None
 
 @pytest.mark.parametrize("tipo,funcion", [
     ("postventa", clasificar_postventa_sofia),
@@ -90,4 +92,6 @@ def test_corte_sin_resumen_y_contacto_invalido(tipo, funcion):
         llamada(tipo, "111111111", "correo-invalido", resumen=False),
         AGENTE,
     )
-    assert r["estado"] == "revision"
+    assert r["estado"] == "candidata_caso"
+    assert r["contacto"]["telefono_cliente"] is None
+    assert r["contacto"]["email_cliente"] is None

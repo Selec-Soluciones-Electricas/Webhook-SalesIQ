@@ -68,7 +68,9 @@ class CortesTempranos(unittest.TestCase):
 
     def test_consulta_sin_contacto_no_crea_caso(self):
         r = clasificar_consulta_sofia(llamada("consulta", motivo="Seguimiento"), "agente")
-        self.assertEqual(r["estado"], "revision")
+        self.assertEqual(r["estado"], "candidata_caso")
+        self.assertIn("Seguimiento", r["resumen"])
+        self.assertIsNone(r["contacto"]["telefono_cliente"])
 
     def test_consulta_no_cortada_sin_resumen_se_revisa(self):
         r = clasificar_consulta_sofia(llamada("consulta", contacto={"email_cliente": "cliente@example.com"}, corte="agent_hangup"), "agente")

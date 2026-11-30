@@ -258,10 +258,8 @@ def _clasificacion_valida(clasificacion, config):
             or not clasificacion["faltantes"]):
         return False
     contacto = clasificacion.get("contacto")
-    if not isinstance(contacto, dict) or not any(
-        isinstance(contacto.get(campo), str) and contacto[campo].strip()
-        for campo in ("email_cliente", "telefono_cliente")
-    ):
+    from services.sofia.datos_relevantes import tiene_dato_relevante
+    if not tiene_dato_relevante(contacto, clasificacion["tipo"]):
         return False
     return True
 

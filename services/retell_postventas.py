@@ -81,9 +81,19 @@ def clasificar_postventa_sofia(llamada, agent_id):
     # aun cuando el cliente ya haya entregado su teléfono o correo.
     # No inventar el problema: dejarlo expresamente pendiente en el Caso.
     corte_temprano = llamada.get("disconnection_reason") == "user_hangup"
-    contacto_util = limpiar("telefono_cliente") or limpiar("email_cliente")
+    from services.sofia.datos_relevantes import tiene_dato_relevante
+    datos_parciales = {
+        campo: limpiar(campo)
+        for campo in (
+            "nombre_cliente", "empresa", "rut_cliente",
+            "telefono_cliente", "email_cliente",
+            "numero_factura", "numero_oc",
+            "descripcion_problema", "motivo_contacto",
+        )
+    }
+    dato_util = tiene_dato_relevante(datos_parciales, "postventa")
     if not resumen and not descripcion:
-        if not corte_temprano or not contacto_util:
+        if not corte_temprano or not dato_util:
             return {
                 "estado": "revision",
                 "motivo": "detalle_postventa_ausente",
@@ -122,7 +132,7 @@ def clasificar_postventa_sofia(llamada, agent_id):
 
     # Aceptar postventas incompletas cuando exista
     # un medio de contacto y detalle del problema.
-    if "telefono_o_email" in faltantes:
+    if not dato_util:
         return {
             "estado": "revision",
             "motivo": "sin_medio_contacto",

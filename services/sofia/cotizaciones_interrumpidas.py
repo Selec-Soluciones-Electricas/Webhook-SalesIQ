@@ -47,8 +47,6 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
     correo = _dato(datos, "email_cliente")
     telefono = telefono if validar_telefono_retell(telefono) else None
     correo = correo if validar_email_retell(correo) else None
-    if not (telefono or correo):
-        return revision
     contacto = {
         "telefono_cliente": telefono,
         "email_cliente": correo,
@@ -67,6 +65,9 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
         )
     else:
         resumen = resumen.strip()[:4000]
+    from services.sofia.datos_relevantes import tiene_dato_relevante
+    if not tiene_dato_relevante(contacto, "cotizacion_incompleta"):
+        return revision
     return {
         "estado": "candidata_caso",
         "tipo": "cotizacion_incompleta",
@@ -90,13 +91,14 @@ def preparar_borrador_caso_cotizacion_interrumpida(clasificacion):
             or clasificacion.get("tipo") != "cotizacion_incompleta"
             or type(clasificacion.get("finalizacion_anticipada")) is not bool):
         raise ValueError("clasificacion_invalida")
+    from services.sofia.datos_relevantes import tiene_dato_relevante
     call_id = clasificacion.get("call_id")
     contacto = clasificacion.get("contacto")
     faltantes = clasificacion.get("faltantes")
     if (not isinstance(call_id, str) or CALL_ID.fullmatch(call_id) is None
             or not isinstance(contacto, dict)
             or not isinstance(faltantes, list) or not faltantes
-            or not (contacto.get("telefono_cliente") or contacto.get("email_cliente"))):
+            or not tiene_dato_relevante(contacto, "cotizacion_incompleta")):
         raise ValueError("datos_insuficientes")
     huella = hashlib.sha256(call_id.encode("utf-8")).hexdigest()[:24].upper()
     asunto = "SOFIA_COTIZACION_INCOMPLETA_" + huella

@@ -56,4 +56,6 @@ def test_sin_contacto_no_genera_caso():
         AGENTE,
         ["telefono_cliente", "rut_cliente"]
     )
-    assert resultado["estado"] == "revision"
+    assert resultado["estado"] == "candidata_caso"
+    assert resultado["contacto"]["nombre_cliente"] == "Cliente Prueba"
+    assert resultado["contacto"]["telefono_cliente"] is None

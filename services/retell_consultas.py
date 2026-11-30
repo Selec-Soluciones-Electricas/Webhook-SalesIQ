@@ -90,15 +90,22 @@ def clasificar_consulta_sofia(llamada, agent_id):
         resultado = None
 
 
+    from services.retell_validadores import (
+        validar_email_retell, validar_telefono_retell,
+    )
+
     resumen = analisis.get("call_summary")
 
     if not isinstance(resumen, str) or not resumen.strip():
         # Si el cliente cuelga después de dar un contacto, se registra el
         # Caso aunque aún no alcance a describir el motivo. No inventarlo.
         motivo = datos.get("motivo_contacto")
-        contacto_util = datos.get("telefono_cliente") or datos.get("email_cliente")
+        contacto_util = (
+            validar_telefono_retell(datos.get("telefono_cliente"))
+            or validar_email_retell(datos.get("email_cliente"))
+        )
         if (llamada.get("disconnection_reason") == "user_hangup"
-                and isinstance(contacto_util, str) and contacto_util.strip()):
+                and contacto_util):
             if isinstance(motivo, str) and motivo.strip():
                 resumen = "Consulta interrumpida. Motivo declarado: " + motivo.strip()[:500]
             else:
@@ -127,6 +134,10 @@ def clasificar_consulta_sofia(llamada, agent_id):
         if not valor or len(valor) > 200:
             return None
 
+        if nombre_campo == "telefono_cliente" and not validar_telefono_retell(valor):
+            return None
+        if nombre_campo == "email_cliente" and not validar_email_retell(valor):
+            return None
         return valor
 
     contacto = {

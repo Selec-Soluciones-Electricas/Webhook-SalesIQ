@@ -47,6 +47,10 @@ def clasificar_postventa_sofia(llamada, agent_id):
     if not isinstance(tipo, str) or tipo.strip().lower() != "postventa":
         return {"estado": "ignorar", "motivo": "otro_tipo"}
 
+    from services.retell_validadores import (
+        validar_email_retell, validar_telefono_retell,
+    )
+
     def limpiar(campo, limite=200):
         valor = datos.get(campo)
 
@@ -58,6 +62,10 @@ def clasificar_postventa_sofia(llamada, agent_id):
         if not valor or len(valor) > limite:
             return None
 
+        if campo == "telefono_cliente" and not validar_telefono_retell(valor):
+            return None
+        if campo == "email_cliente" and not validar_email_retell(valor):
+            return None
         return valor
 
     resumen = analisis.get("call_summary")

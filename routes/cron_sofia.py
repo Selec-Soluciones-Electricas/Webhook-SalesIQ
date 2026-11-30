@@ -76,9 +76,18 @@ def register_sofia_cron_routes(app):
             }), 200 if correcto else 409
 
         except Exception as exc:
+            causas = {
+                "Credenciales de producci?n incompletas": "variables_incompletas",
+                "Error de autenticaci?n con Zoho": "oauth_rechazado",
+                "Access token no disponible": "token_no_disponible",
+                "No se pudo verificar la organizaci?n": "verificacion_org_http",
+                "Respuesta de organizaci?n inv?lida": "respuesta_org_invalida",
+                "Organizaci?n de producci?n no autorizada": "organizacion_no_autorizada",
+            }
             return jsonify({
                 "estado": "bloqueado",
                 "tipo_error": type(exc).__name__,
+                "fase": causas.get(str(exc), "otro_error"),
             }), 409
 
 

@@ -1,12 +1,14 @@
 
 import os
 import requests
+import threading
+import time
 
 PROD_BASE = "https://www.zohoapis.com"
 ORG_PRODUCCION = "706345205"
 
 
-def obtener_token_produccion():
+def _solicitar_token_produccion():
     """Autenticación exclusiva de Sofía con CRM Producción."""
 
     client_id = os.getenv("SOFIA_PROD_CLIENT_ID")
@@ -61,6 +63,38 @@ def obtener_token_produccion():
         raise RuntimeError("Organización de producción no autorizada")
 
     return token
+
+
+_TOKEN_LOCK = threading.Lock()
+_TOKEN_CACHE = None
+_TOKEN_VENCE = 0.0
+_TOKEN_CREDENCIALES = None
+
+
+def obtener_token_produccion():
+    global _TOKEN_CACHE, _TOKEN_VENCE, _TOKEN_CREDENCIALES
+
+    credenciales = (
+        os.getenv("SOFIA_PROD_CLIENT_ID"),
+        os.getenv("SOFIA_PROD_CLIENT_SECRET"),
+        os.getenv("SOFIA_PROD_REFRESH_TOKEN"),
+    )
+
+    with _TOKEN_LOCK:
+        if (
+            _TOKEN_CACHE
+            and _TOKEN_CREDENCIALES == credenciales
+            and time.monotonic() < _TOKEN_VENCE
+        ):
+            return _TOKEN_CACHE
+
+        token = _solicitar_token_produccion()
+
+        _TOKEN_CACHE = token
+        _TOKEN_CREDENCIALES = credenciales
+        _TOKEN_VENCE = time.monotonic() + 3000
+
+        return token
 
 
 def obtener_conexion_produccion():

@@ -85,6 +85,7 @@ def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=No
         intentos += 1
         if estado == "creado":
             recuento["creados"] += 1
+            aviso = {}
             try:
                 if avisador is None:
                     from services.sofia.notificaciones_casos_comerciales import notificar_caso_comercial_creado

@@ -140,6 +140,14 @@ def resolver_clientes_cotizacion_comercial(
     if preparado.get("estado") != "registros_preparados":
         return _bloquear("datos_incompletos")
     cuenta_data = dict(preparado["cuenta"])
+    # Valores pendientes para cuentas nuevas de Sofia.
+    # No se actualizan las cuentas ya existentes.
+    cuenta_data.update({
+        "Industry": "Por definir",
+        "Region1": "Por definir",
+        "Ciudad_I": "Por definir",
+        "Website": "www.pordefinir.com",
+    })
     contacto_data = dict(preparado["contacto"])
     rut = normalizar_rut(cuenta_data.get("Billing_Code"))
     # En pruebas autorizadas se admite un RUT con formato válido aunque

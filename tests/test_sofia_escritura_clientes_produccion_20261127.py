@@ -98,6 +98,12 @@ class EscrituraClientesSegura(unittest.TestCase):
             r = self.resolver(autorizar=True)
             self.assertEqual(r, {"estado": "resueltos", "account_id": "100", "contact_id": "200"})
             self.assertEqual(self.post.call_count, 2)
+            # Verificar valores enviados al crear una Cuenta nueva.
+            datos_cuenta = self.post.call_args_list[0].kwargs["json"]["data"][0]
+            self.assertEqual(datos_cuenta["Industry"], "Por definir")
+            self.assertEqual(datos_cuenta["Region1"], "Por definir")
+            self.assertEqual(datos_cuenta["Ciudad_I"], "Por definir")
+            self.assertEqual(datos_cuenta["Website"], "www.pordefinir.com")
             self.assertEqual(self.get.call_count, 2)
             self.assertTrue(self.get.call_args_list[0].args[0].endswith("/Accounts/100"))
             self.assertTrue(self.get.call_args_list[1].args[0].endswith("/Contacts/200"))

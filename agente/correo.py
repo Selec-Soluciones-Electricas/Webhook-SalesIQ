@@ -676,7 +676,13 @@ def _sistema(instrucciones: str) -> list[dict]:
             bloques.append({"type": "text", "text": historial})
     except Exception as e:
         log(f"historial de ventas no disponible: {e}")
-    bloques[-1]["cache_control"] = {"type": "ephemeral"}
+    # Caché de 1 hora (CORREO_CACHE_TTL=1h, por defecto): los correos llegan cada 10-40 min y con
+    # la de 5 min casi siempre se volvía a escribir (1,25x); con 1 h se escribe 1 vez por hora
+    # (2x) y el resto de los correos la leen (0,1x). CORREO_CACHE_TTL=5m vuelve a la anterior.
+    cache = {"type": "ephemeral"}
+    if os.getenv("CORREO_CACHE_TTL", "1h").lower() == "1h":
+        cache["ttl"] = "1h"
+    bloques[-1]["cache_control"] = cache
     return bloques
 
 

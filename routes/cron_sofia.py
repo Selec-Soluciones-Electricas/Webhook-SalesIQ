@@ -21,6 +21,67 @@ def register_sofia_cron_routes(app):
         respuesta = diagnosticar_campos_casos_comerciales()
         return jsonify(respuesta), 200 if respuesta.get("estado") == "listo" else 409
 
+    @app.post("/cron/sofia/comercial/diagnostico-coql")
+    def diagnostico_coql_sofia():
+        # Solo lectura. Nunca devuelve credenciales ni registros.
+        if not cron_autorizado():
+            return jsonify({"error": "No autorizado"}), 401
+
+        try:
+            import re
+            import requests
+            from services.sofia.crm_produccion import (
+                obtener_conexion_produccion,
+            )
+
+            conexion = obtener_conexion_produccion()
+            token = conexion["obtener_token"]()
+
+            respuesta = requests.post(
+                "https://www.zohoapis.com/crm/v8/coql",
+                headers={
+                    "Authorization": "Zoho-oauthtoken " + token,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "select_query": (
+                        "select id from Accounts "
+                        "where (Billing_Code = '__SOFIA_COQL_TEST__') "
+                        "limit 1"
+                    )
+                },
+                timeout=20,
+                allow_redirects=False,
+            )
+
+            codigo_error = "sin_codigo"
+
+            try:
+                cuerpo = respuesta.json()
+                if isinstance(cuerpo, dict):
+                    valor = cuerpo.get("code")
+                    if isinstance(valor, str) and re.fullmatch(
+                        r"[A-Z0-9_]{1,64}", valor
+                    ):
+                        codigo_error = valor
+            except ValueError:
+                pass
+
+            correcto = respuesta.status_code in (200, 204)
+
+            return jsonify({
+                "estado": "listo" if correcto else "bloqueado",
+                "http_zoho": respuesta.status_code,
+                "codigo_zoho": codigo_error,
+            }), 200 if correcto else 409
+
+        except Exception as exc:
+            return jsonify({
+                "estado": "bloqueado",
+                "tipo_error": type(exc).__name__,
+            }), 409
+
+
     @app.post("/cron/sofia/comercial/diagnostico-campos")
     def diagnostico_campos_sofia_comercial():
         # Protegido con el secreto habitual del cron; solo GET a Zoho.

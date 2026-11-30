@@ -153,7 +153,19 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
             "sin_unicidad": [CAMPO_UNICO] if falta_unicidad else [],
             "opciones": opciones,
         }
-    except Exception:
+    except Exception as exc:
+        import logging
+
+        marco = exc.__traceback__
+        while marco is not None and marco.tb_next is not None:
+            marco = marco.tb_next
+
+        logging.getLogger(__name__).error(
+            "[SOFIA DIAG CASOS] tipo=%s funcion=%s linea=%s",
+            type(exc).__name__,
+            marco.tb_frame.f_code.co_name if marco else "desconocida",
+            marco.tb_lineno if marco else 0,
+        )
         return _bloqueado("metadatos_inconclusos")
 
 

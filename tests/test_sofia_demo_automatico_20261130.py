@@ -72,12 +72,30 @@ def test_demo_no_acepta_ventana_excesiva():
     ahora = int(datetime.now(timezone.utc).timestamp() * 1000)
     r = evaluar({
         "SOFIA_PROD_REAL_CASES_DEMO_EXPIRES_MS":
-            str(ahora + 24 * 60 * 60 * 1000)
+            str(ahora + 31 * 24 * 60 * 60 * 1000)
     })
     assert r["estado"] == "bloqueado"
 
 def test_demo_no_acepta_call_id_manual():
     r = evaluar({
         "SOFIA_PROD_REAL_CASES_ALLOWED_CALL_ID": "call_prueba_manual"
+    })
+    assert r["estado"] == "bloqueado"
+
+
+def test_demo_acepta_ventana_mensual():
+    ahora = int(datetime.now(timezone.utc).timestamp() * 1000)
+    r = evaluar({
+        "SOFIA_PROD_REAL_CASES_DEMO_EXPIRES_MS":
+            str(ahora + 29 * 24 * 60 * 60 * 1000)
+    })
+    assert r["estado"] == "autorizado"
+
+
+def test_demo_rechaza_ventana_vencida():
+    ahora = int(datetime.now(timezone.utc).timestamp() * 1000)
+    r = evaluar({
+        "SOFIA_PROD_REAL_CASES_DEMO_EXPIRES_MS":
+            str(ahora - 1000)
     })
     assert r["estado"] == "bloqueado"

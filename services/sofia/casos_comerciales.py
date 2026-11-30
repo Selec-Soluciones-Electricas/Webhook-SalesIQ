@@ -78,7 +78,7 @@ def configuracion_casos_comerciales():
         if (
             not re.fullmatch(r"[0-9]{13}", vencimiento)
             or not inicio_ms < ahora < int(vencimiento)
-            or int(vencimiento) > inicio_ms + 8 * 60 * 60 * 1000
+            or int(vencimiento) > ahora + 30 * 24 * 60 * 60 * 1000
         ):
             return _bloqueado("demo_ventana_invalida")
     elif prueba and not permitido:

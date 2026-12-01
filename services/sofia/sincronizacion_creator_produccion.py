@@ -37,7 +37,47 @@ def _json(respuesta):
 
 
 
+import time
+import threading
+
+_creator_token_lock = threading.Lock()
+_creator_token_cache = None
+_creator_token_expira = 0
+_creator_token_reintento = 0
+
+
 def _token_creator_sofia(http_post=None):
+    global _creator_token_cache
+    global _creator_token_expira
+    global _creator_token_reintento
+
+    if http_post is not None:
+        return _solicitar_token_creator_sofia(http_post)
+
+    with _creator_token_lock:
+        ahora = time.monotonic()
+
+        if _creator_token_cache and ahora < _creator_token_expira:
+            return _creator_token_cache
+
+        if ahora < _creator_token_reintento:
+            return None
+
+        token = _solicitar_token_creator_sofia()
+
+        if not token:
+            _creator_token_cache = None
+            _creator_token_reintento = time.monotonic() + 660
+            return None
+
+        _creator_token_cache = token
+        _creator_token_expira = time.monotonic() + 2700
+        _creator_token_reintento = 0
+
+        return token
+
+
+def _solicitar_token_creator_sofia(http_post=None):
     """Renueva OAuth exclusivo de Sofía; nunca recurre al token web."""
     client_id = os.environ.get("SOFIA_CREATOR_CLIENT_ID", "").strip()
     client_secret = os.environ.get("SOFIA_CREATOR_CLIENT_SECRET", "").strip()

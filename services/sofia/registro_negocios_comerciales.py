@@ -140,6 +140,13 @@ def _con_creator(resultado, borrador, call_id, token, conexion):
         )
     except Exception:
         sincronizacion = {"estado": "bloqueado", "motivo": "error_sincronizacion"}
+    import logging
+    logging.getLogger(__name__).warning(
+        "[SOFIA CREATOR] llamada=%s estado=%s motivo=%s",
+        call_id[-6:],
+        sincronizacion.get("estado", "bloqueado"),
+        sincronizacion.get("motivo", "ninguno"),
+    )
     respuesta = dict(resultado)
     respuesta["creator_estado"] = sincronizacion.get("estado", "bloqueado")
     if sincronizacion.get("motivo"):

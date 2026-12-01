@@ -153,6 +153,7 @@ def resolver_clientes_cotizacion_comercial(
         "Region1": "Por definir",
         "Ciudad_I": "Por definir",
         "Website": "www.pordefinir.com",
+        "Cliente_Selec": "NO",
     })
     contacto_data = dict(preparado["contacto"])
     rut = normalizar_rut(cuenta_data.get("Billing_Code"))

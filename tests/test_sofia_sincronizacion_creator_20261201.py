@@ -36,6 +36,7 @@ class ServicioFalso:
             "Region1": "Por definir", "Ciudad_I": "Por definir",
             "Website": "www.pordefinir.com", "Phone": "+56911111111",
             "Owner": None,
+            "Cliente_Selec": "NO",
         }
         self.deal = {
             "id": DEAL_ID, "Retell_Call_ID": CALL_ID,
@@ -45,8 +46,8 @@ class ServicioFalso:
             "Lead_Source": "Llamada entrante", "Type": "Llamada telefónica",
             "Stage": "Pendiente por cotizar", "Closing_Date": "2026-12-09",
             "Fecha_hora_1": "2026-12-02T13:00:00+00:00",
-            "Description": "Solicitud telefonica", "Asignado_a": {"name": "Patricio"},
-            "Owner": {"name": "Luis"}, "Probability": None,
+            "Description": "Solicitud telefonica", "Asignado_a": {"name": "Patricio Cifuentes"},
+            "Owner": {"name": "Luis Hurtado"}, "Probability": 0,
             "Zoho_One_Negocio": None,
         }
         self.clients = ([{"ID": CREATOR_ACCOUNT_ID, "ID_REGISTRO_CLIENTES": ACCOUNT_ID,
@@ -135,10 +136,12 @@ class PruebasCreator(unittest.TestCase):
         self.assertEqual(len(fake.clients), 1)
         self.assertEqual(len(fake.lics), 1)
         self.assertEqual(len(fake.lics[0]["Listado_de_productos"]), 2)
-        self.assertEqual(fake.lics[0]["Listado_de_productos"][0]["Cantidad"], "5")
+        self.assertEqual(fake.lics[0]["Listado_de_productos"][0]["Cantidadsub"], "5")
+        for producto in fake.lics[0]["Listado_de_productos"]:
+            self.assertNotIn("Cantidad", producto)
         self.assertIn("M-2026", fake.lics[0]["Listado_de_productos"][0]["Descripcion"])
         self.assertIn("recLinkID=" + CREATOR_LIC_ID, fake.deal["Zoho_One_Negocio"])
-        self.assertEqual(fake.lics[0]["Asignado_a"], "Patricio")
+        self.assertEqual(fake.lics[0]["Asignado_a"], "Patricio Cifuentes")
         self.assertEqual(fake.lics[0]["Licitacion_Trabajada"], "NO")
         self.assertEqual(fake.lics[0]["Listado_de_productos"][0]["Codigo_Producto"],
                          "4710567000001934003")
@@ -147,6 +150,58 @@ class PruebasCreator(unittest.TestCase):
                             for c in fake.calls if c[0] == "creator_get" and "/report/" in c[1]
                             and not c[1].endswith("/" + CREATOR_ACCOUNT_ID)
                             and not c[1].endswith("/" + CREATOR_LIC_ID)))
+
+    def test_cliente_obligatorio_faltante(self):
+        fake = ServicioFalso()
+        fake.account.pop("Cliente_Selec")
+        resultado = fake.sync()
+        self.assertEqual(
+            resultado["motivo"],
+            "cliente_creator_campos_obligatorios_faltantes",
+        )
+        self.assertFalse(fake.clients)
+        self.assertFalse(fake.lics)
+
+    def test_probabilidad_faltante_usa_valor_confirmado(self):
+        fake = ServicioFalso()
+        fake.deal["Probability"] = None
+        resultado = fake.sync()
+        self.assertEqual(resultado["estado"], "sincronizado")
+        self.assertEqual(fake.lics[0]["Probabilidad"], 10)
+
+    def test_probabilidad_existente_se_conserva(self):
+        fake = ServicioFalso()
+        fake.deal["Probability"] = 25
+        resultado = fake.sync()
+        self.assertEqual(resultado["estado"], "sincronizado")
+        self.assertEqual(fake.lics[0]["Probabilidad"], 25)
+
+    def test_probabilidad_invalida_bloquea(self):
+        fake = ServicioFalso()
+        fake.deal["Probability"] = 101
+        resultado = fake.sync()
+        self.assertEqual(resultado["motivo"], "licitacion_datos_incompletos")
+        self.assertFalse(fake.clients)
+        self.assertFalse(fake.lics)
+
+    def test_asignacion_incorrecta_no_crea_registros(self):
+        fake = ServicioFalso()
+        fake.deal["Asignado_a"] = {"name": "Otro"}
+        resultado = fake.sync()
+        self.assertEqual(resultado["motivo"], "licitacion_datos_incompletos")
+        self.assertFalse(fake.clients)
+        self.assertFalse(fake.lics)
+
+    def test_enlace_previo_sin_licitacion_bloquea(self):
+        fake = ServicioFalso()
+        fake.deal["Zoho_One_Negocio"] = "https://creatorapp.zoho.com/prueba"
+        resultado = fake.sync()
+        self.assertEqual(
+            resultado["motivo"],
+            "enlace_crm_sin_licitacion_verificable",
+        )
+        self.assertFalse(fake.clients)
+        self.assertFalse(fake.lics)
 
     def test_repeticion_no_duplica_y_no_hace_nuevo_put(self):
         fake = ServicioFalso()

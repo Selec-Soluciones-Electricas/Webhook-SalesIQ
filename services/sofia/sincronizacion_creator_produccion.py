@@ -208,9 +208,21 @@ def _cliente_creator(crm_get, creator_get, creator_post, crm_token, creator_toke
     for origen, destino in mapa.items():
         if cuenta.get(origen) is not None:
             campos[destino] = cuenta[origen]
-    owner = cuenta.get("Owner")
-    if isinstance(owner, dict) and owner.get("email"):
-        campos["Owner"] = owner["email"]
+    obligatorios = (
+        "Nombre_de_Cuenta", "C_digo_de_facturaci_n",
+        "Sector", "Region", "Ciudad", "Sitio_web",
+        "Cliente_SELEC",
+    )
+    valor_cliente = campos.get("Cliente_SELEC")
+    if isinstance(valor_cliente, bool):
+        campos["Cliente_SELEC"] = "SI" if valor_cliente else "NO"
+    elif isinstance(valor_cliente, str):
+        campos["Cliente_SELEC"] = valor_cliente.strip().upper()
+
+    if any(not str(campos.get(c) or "").strip() for c in obligatorios):
+        return _estado("cliente_creator_campos_obligatorios_faltantes")
+    if campos["Cliente_SELEC"] not in ("SI", "NO"):
+        return _estado("cliente_creator_selec_invalido")
     alta = _crear_creator(creator_post, creator_token, "Clientes", campos)
     if alta["estado"] != "creado":
         return alta
@@ -248,14 +260,19 @@ def _filas_productos(productos):
             return None
         if not descripcion or not marca or not cantidad.is_finite() or cantidad <= 0:
             return None
+        if cantidad != cantidad.to_integral_value() or cantidad > 9999999999:
+            return None
+        if len(parte) > 255:
+            return None
         texto = descripcion + (" | Numero de parte: " + parte if parte else "")
         fila = {
             "Codigo_Producto": PRODUCTO_GENERICO_ID,
             "Descripcion": texto,
             "Marca": marca,
-            "Cantidad": str(cantidad),
-            "Cantidadsub": str(cantidad),
+            "Cantidadsub": str(int(cantidad)),
         }
+        if parte:
+            fila["Numero_de_parte"] = parte
         subform.append(fila)
     return subform
 
@@ -274,6 +291,25 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         return None
     asignado = deal.get("Asignado_a") or {}
     owner = deal.get("Owner") or {}
+
+    if not isinstance(asignado, dict):
+        return None
+    if asignado.get("name") != "Patricio Cifuentes":
+        return None
+    try:
+        valor_probabilidad = deal.get("Probability")
+        if valor_probabilidad is None and deal.get("Stage") == "Pendiente por cotizar":
+            valor_probabilidad = 10
+        probabilidad = Decimal(str(valor_probabilidad))
+    except InvalidOperation:
+        return None
+    if (
+        not probabilidad.is_finite()
+        or not 0 <= probabilidad <= 100
+        or probabilidad != probabilidad.to_integral_value()
+    ):
+        return None
+
     cabecera = {
         "Nombre_de_Trato": str(deal.get("Deal_Name") or ""),
         "Fuente_de_Posible_cliente": str(deal.get("Lead_Source") or ""),
@@ -299,8 +335,7 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         cabecera["Apoyado_por"] = asignado["name"]
     if isinstance(owner, dict) and owner.get("name"):
         cabecera["Propietario_de_negocio"] = owner["name"]
-    if deal.get("Probability") is not None:
-        cabecera["Probabilidad"] = deal["Probability"]
+    cabecera["Probabilidad"] = int(probabilidad)
     return cabecera
 
 
@@ -315,7 +350,9 @@ def _verificar_productos(fila, productos):
         for campo in ("Descripcion", "Marca"):
             if str(actual.get(campo) or "").strip() != esperado[campo]:
                 return False
-        for campo in ("Cantidad", "Cantidadsub"):
+        if str(actual.get("Numero_de_parte") or "").strip() != esperado.get("Numero_de_parte", ""):
+            return False
+        for campo in ("Cantidadsub",):
             try:
                 if Decimal(str(actual.get(campo))) != Decimal(esperado[campo]):
                     return False
@@ -394,14 +431,21 @@ def sincronizar_licitacion_sofia(
     if existente["estado"] == "encontrado":
         creator_id = existente["id"]
     else:
+        if deal.get("Zoho_One_Negocio"):
+            return _estado("enlace_crm_sin_licitacion_verificable")
+
+        datos = _datos_licitacion(
+            deal, borrador, account_id, contact_id, None,
+        )
+        if datos is None or not datos["Nombre_de_Trato"]:
+            return _estado("licitacion_datos_incompletos")
+
         cliente = _cliente_creator(
             crm_get, creator_get, creator_post, crm_token, creator_token, account_id,
         )
         if cliente["estado"] != "encontrado":
             return cliente
-        datos = _datos_licitacion(deal, borrador, account_id, contact_id, cliente["id"])
-        if datos is None or not datos["Nombre_de_Trato"]:
-            return _estado("licitacion_datos_incompletos")
+        datos["Clientes"] = cliente["id"]
         # Segundo control justo antes del POST; no constituye bloqueo concurrente.
         segunda = _buscar_creator(
             creator_get, creator_token, "Licitaci_n_Report", "ID_Deals_CRM", deal_id,

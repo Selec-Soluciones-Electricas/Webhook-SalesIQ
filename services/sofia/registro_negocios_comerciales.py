@@ -155,6 +155,17 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
     )
     if borrador.get("estado") != "borrador_preparado" or borrador.get("call_id") != call_id:
         return _bloqueado("datos_por_revisar")
+
+    # Parametros de Negocios telefonicos: no usar un responsable por defecto.
+    # Se valida antes de crear Cuentas o Contactos para evitar registros huerfanos.
+    patricio_id = os.getenv("SOFIA_PROD_COMMERCIAL_PATRICIO_ID", "").strip()
+    if not _id_valido(patricio_id):
+        return _bloqueado("patricio_no_configurado")
+    from services.sofia.notificaciones_negocios_comerciales import _enlace_retell
+    enlace_retell = _enlace_retell(call_id)
+    if not enlace_retell:
+        return _bloqueado("enlace_retell_no_configurado")
+
     if conexion is None:
         conexion = obtener_conexion_produccion()
     if (not isinstance(conexion, dict) or conexion.get("base") != "https://www.zohoapis.com"
@@ -196,6 +207,11 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
             or str((negocio.get("Contact_Name") or {}).get("id") or "") != contacto_id):
         return _bloqueado("vinculos_invalidos")
     negocio["Closing_Date"] = (date.today() + timedelta(days=cfg["dias"])).isoformat()
+    negocio["Asignado_a"] = {"id": patricio_id}
+    # Fecha limite exacta, independiente de Closing_Date (campo solo fecha).
+    negocio["Fecha_hora_1"] = (
+        datetime.now(timezone.utc) + timedelta(hours=24)
+    ).isoformat(timespec="seconds")
 
     # Anexar encuesta únicamente cuando Retell la haya recogido.
     # No alterar productos, cuenta/contacto ni datos comerciales existentes.
@@ -210,6 +226,9 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
         negocio["Description"] = (
             descripcion_anterior + "\n\n" + descripcion_encuesta(encuesta)
         )
+    if not isinstance(negocio.get("Description"), str):
+        return _bloqueado("descripcion_invalida")
+    negocio["Description"] += "\n\nEnlace de llamada Retell: " + enlace_retell
 
     # Segundo barrido antes del único POST a Deals. No garantiza protección
     # entre procesos: para operar en real se requiere serialización/unique key.

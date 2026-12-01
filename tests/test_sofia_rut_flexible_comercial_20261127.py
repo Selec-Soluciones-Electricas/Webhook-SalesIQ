@@ -51,6 +51,8 @@ def test_escritor_deal_acepta_rut_sin_dv_solo_en_modo_explicito(monkeypatch):
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setenv("SOFIA_PROD_COMMERCIAL_RUT_SIN_DV_ENABLED", "true")
+    monkeypatch.setenv("SOFIA_PROD_COMMERCIAL_PATRICIO_ID", "4358923000098163001")
+    monkeypatch.setenv("SOFIA_RETELL_CALL_URL_TEMPLATE", "https://dashboard.retellai.com/calls/{call_id}")
     conn = {
         "base": "https://www.zohoapis.com",
         "obtener_token": lambda: "test_token",

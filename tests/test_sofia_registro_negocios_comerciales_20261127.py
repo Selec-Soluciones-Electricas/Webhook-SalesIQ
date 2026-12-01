@@ -2,7 +2,7 @@
 
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock, patch
 
 from services.sofia.registro_negocios_comerciales import registrar_negocio_comercial
@@ -14,6 +14,8 @@ ENV = {
     "SOFIA_PROD_COMMERCIAL_DEALS_WRITES_ENABLED": "true",
     "SOFIA_PROD_COMMERCIAL_START_MS": str(AHORA - 120_000),
     "RETELL_SOFIA_AGENT_ID": "agent_sofia_prueba",
+    "SOFIA_PROD_COMMERCIAL_PATRICIO_ID": "4358923000098163001",
+    "SOFIA_RETELL_CALL_URL_TEMPLATE": "https://dashboard.retellai.com/calls/{call_id}",
 }
 
 
@@ -115,7 +117,29 @@ class EscritorComercial(unittest.TestCase):
             payload = self.post.call_args.kwargs["json"]["data"][0]
             self.assertEqual(payload["Account_Name"], {"id": "100"})
             self.assertEqual(payload["Contact_Name"], {"id": "200"})
+            self.assertEqual(payload["Asignado_a"], {"id": ENV["SOFIA_PROD_COMMERCIAL_PATRICIO_ID"]})
+            fecha_limite = datetime.fromisoformat(payload["Fecha_hora_1"])
+            diferencia = fecha_limite - datetime.now(timezone.utc)
+            self.assertTrue(timedelta(hours=24) - timedelta(seconds=5) <= diferencia <= timedelta(hours=24) + timedelta(seconds=5))
+            self.assertIn("Enlace de llamada Retell: https://dashboard.retellai.com/calls/call_comercial_prueba_a", payload["Description"])
+            self.assertEqual(self.post.call_args.kwargs["json"]["trigger"], [])
             clientes.assert_called_once()
+
+    def test_sin_patricio_no_crea_ningun_registro(self):
+        entorno = {k: v for k, v in ENV.items() if k != "SOFIA_PROD_COMMERCIAL_PATRICIO_ID"}
+        with patch.dict(os.environ, entorno, clear=True):
+            resultado = self.crear(autorizar=True)
+            self.assertEqual(resultado["motivo"], "patricio_no_configurado")
+        self.get.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_sin_plantilla_retell_no_crea_ningun_registro(self):
+        entorno = {k: v for k, v in ENV.items() if k != "SOFIA_RETELL_CALL_URL_TEMPLATE"}
+        with patch.dict(os.environ, entorno, clear=True):
+            resultado = self.crear(autorizar=True)
+            self.assertEqual(resultado["motivo"], "enlace_retell_no_configurado")
+        self.get.assert_not_called()
+        self.post.assert_not_called()
 
     def test_segunda_revision_detecta_duplicado(self):
         with patch.dict(os.environ, ENV, clear=True), patch(

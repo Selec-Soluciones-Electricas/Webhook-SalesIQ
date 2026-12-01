@@ -122,6 +122,31 @@ def _buscar_negocio_unico(conexion, token, call_id):
         return _bloqueado("consulta_inconclusa")
 
 
+def _con_creator(resultado, borrador, call_id, token, conexion):
+    """Aisla Creator de la creacion de CRM y de sus avisos comerciales."""
+    if not _encendido("SOFIA_PROD_COMMERCIAL_CREATOR_SYNC_ENABLED"):
+        return resultado
+    if resultado.get("estado") not in ("creado", "ya_registrado"):
+        return resultado
+    try:
+        from services.sofia.sincronizacion_creator_produccion import (
+            sincronizar_licitacion_sofia,
+        )
+        sincronizacion = sincronizar_licitacion_sofia(
+            deal_id=resultado["deal_id"], call_id=call_id, borrador=borrador,
+            crm_token=token, conexion=conexion,
+        )
+    except Exception:
+        sincronizacion = {"estado": "bloqueado", "motivo": "error_sincronizacion"}
+    respuesta = dict(resultado)
+    respuesta["creator_estado"] = sincronizacion.get("estado", "bloqueado")
+    if sincronizacion.get("motivo"):
+        respuesta["creator_motivo"] = sincronizacion["motivo"]
+    if sincronizacion.get("estado") == "sincronizado":
+        respuesta["creator_id"] = sincronizacion["creator_id"]
+    return respuesta
+
+
 def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http_post=None):
     """Crea un solo Negocio vinculado, luego de resolver Cuenta y Contacto.
 
@@ -185,7 +210,7 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
     conex_token["obtener_token"] = lambda: token
     previo = _buscar_negocio_unico(conex_token, token, call_id)
     if previo["estado"] != "no_encontrado":
-        return previo
+        return _con_creator(previo, borrador, call_id, token, conex_token)
 
     clientes = resolver_clientes_cotizacion_comercial(
         borrador, autorizar=True, conexion=conex_token, http_post=http_post,
@@ -234,13 +259,19 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
     # entre procesos: para operar en real se requiere serialización/unique key.
     previo = _buscar_negocio_unico(conex_token, token, call_id)
     if previo["estado"] != "no_encontrado":
-        return previo
+        return _con_creator(previo, borrador, call_id, token, conex_token)
     try:
         respuesta = http_post(
             BASE + "/Deals",
             headers={"Authorization": "Zoho-oauthtoken " + token,
                      "Content-Type": "application/json"},
-            json={"data": [negocio], "trigger": []}, timeout=20,
+            # Activacion independiente: por defecto el Deal NO ejecuta workflows.
+            # Solo habilitar tras validar en CRM los workflows y el Deluge Creator.
+            json={"data": [negocio], "trigger": (
+                ["workflow"] if _encendido(
+                    "SOFIA_PROD_COMMERCIAL_CREATOR_DEALS_WORKFLOW_ENABLED"
+                ) else []
+            )}, timeout=20,
             allow_redirects=False,
         )
         body = respuesta.json()
@@ -249,7 +280,9 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
         if respuesta.status_code in (200, 201) and isinstance(fila, dict) and fila.get("code") == "SUCCESS" and fila.get("status") == "success":
             deal_id = str((fila.get("details") or {}).get("id") or "")
             if _id_valido(deal_id):
-                return {"estado": "creado", "deal_id": deal_id, "account_id": cuenta_id, "contact_id": contacto_id}
+                creado = {"estado": "creado", "deal_id": deal_id,
+                          "account_id": cuenta_id, "contact_id": contacto_id}
+                return _con_creator(creado, borrador, call_id, token, conex_token)
         if respuesta.status_code in (400, 401, 403, 422):
             return _bloqueado("rechazo_confirmado_zoho", "rechazado")
         return _bloqueado("resultado_no_confirmado", "resultado_incierto")

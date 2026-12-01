@@ -19,6 +19,7 @@ BASE = "https://www.zohoapis.com/crm/v8"
 ID = re.compile(r"call_[A-Za-z0-9_-]{1,123}\Z")
 NUM = re.compile(r"[0-9]+\Z")
 CAMPO_UNICO = "ID_de_llamada_Retell"
+CAMPO_REFERENCIA = "N_mero_de_Caso_Sof_a"
 CAMPOS_REQUERIDOS = (
     "Subject", "Status", "Case_Origin", "Description",
     CAMPO_UNICO, "Owner",
@@ -127,6 +128,9 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
         if len(indices) != len(campos):
             return _bloqueado("metadatos_invalidos")
         requeridos = CAMPOS_REQUERIDOS + (("Registro_de_prueba_Sof_a",) if activo("SOFIA_PROD_REAL_CASES_TEST_ONLY") else ())
+        referencia_activa = activo("SOFIA_PROD_CASE_REFERENCE_ENABLED")
+        if referencia_activa:
+            requeridos += (CAMPO_REFERENCIA,)
         faltantes = [f for f in requeridos if f not in indices]
         no_creables = [f for f in requeridos if f in indices and
                        indices[f].get("operation_type", {}).get("api_create") is not True]
@@ -136,6 +140,12 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
                        nombre not in requeridos]
         unico = indices.get(CAMPO_UNICO, {}).get("unique")
         falta_unicidad = not (unico is True or (isinstance(unico, dict) and bool(unico)))
+        sin_unicidad = [CAMPO_UNICO] if falta_unicidad else []
+        if referencia_activa:
+            unico_ref = indices.get(CAMPO_REFERENCIA, {}).get("unique")
+            if not (unico_ref is True or (isinstance(unico_ref, dict) and bool(unico_ref))):
+                sin_unicidad.append(CAMPO_REFERENCIA)
+        falta_unicidad = bool(sin_unicidad)
         opciones = {}
         for nombre in ("Status", "Case_Origin", "Priority"):
             valores = indices.get(nombre, {}).get("pick_list_values")
@@ -152,7 +162,7 @@ def diagnosticar_campos_casos_comerciales(*, conexion=None):
             "estado": "listo" if not (faltantes or no_creables or adicionales or falta_unicidad) else "bloqueado",
             "faltantes": faltantes, "no_creables": no_creables,
             "obligatorios_extra": sorted(adicionales),
-            "sin_unicidad": [CAMPO_UNICO] if falta_unicidad else [],
+            "sin_unicidad": sin_unicidad,
             "opciones": opciones,
         }
     except Exception as exc:
@@ -357,6 +367,13 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
             if nombre is None:
                 return _bloqueado("numeracion_no_disponible")
             campos["Subject"] = nombre
+        if activo("SOFIA_PROD_CASE_REFERENCE_ENABLED"):
+            referencia = numeracion_nombres.numero_visible(
+                clasificacion["tipo"], campos["Subject"]
+            )
+            if referencia is None:
+                return _bloqueado("referencia_caso_no_disponible")
+            campos[CAMPO_REFERENCIA] = referencia
         enviar = http_post if http_post is not None else requests.post
         r = enviar(BASE + "/Cases",
             headers={"Authorization": "Zoho-oauthtoken " + token,
@@ -372,7 +389,8 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
             return _bloqueado("respuesta_caso_incierta", "resultado_incierto")
         v = c["http_get"](BASE + "/Cases/" + ident,
             headers={"Authorization": "Zoho-oauthtoken " + token},
-            params={"fields": f"id,{CAMPO_UNICO},Subject,Description,Owner"},
+            params={"fields": f"id,{CAMPO_UNICO},Subject,Description,Owner"
+                    + ("," + CAMPO_REFERENCIA if CAMPO_REFERENCIA in campos else "")},
             timeout=20, allow_redirects=False)
         if v.status_code != 200:
             return _bloqueado("caso_creado_sin_verificacion", "resultado_incierto")
@@ -383,6 +401,9 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         caso = registros[0]
         if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != clave_caso or caso.get("Subject") != campos["Subject"]:
             return _bloqueado("caso_creado_inconsistente", "resultado_incierto")
+        if CAMPO_REFERENCIA in campos:
+            if str(caso.get(CAMPO_REFERENCIA)) != str(campos[CAMPO_REFERENCIA]):
+                return _bloqueado("referencia_caso_no_verificada", "resultado_incierto")
         propietario = caso.get("Owner")
         if not isinstance(propietario, dict) or str(propietario.get("id") or "") != responsable:
             return _bloqueado("responsable_caso_no_verificado", "resultado_incierto")

@@ -173,6 +173,11 @@ def clasificar_postventa_sofia(llamada, agent_id):
         "call_id": call_id.strip(),
         "tipo_solicitud": "postventa",
         "tipo_interlocutor": "cliente",
+        "prioridad_caso": {
+            "alto": "Alto",
+            "medio": "Medio",
+            "bajo": "Bajo",
+        }.get((limpiar("prioridad_caso") or "").lower()),
         "resultado_atencion": limpiar("resultado_atencion"),
         "resumen": resumen or descripcion,
         "faltantes": faltantes,

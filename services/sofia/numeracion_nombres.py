@@ -86,7 +86,12 @@ def nombre_siguiente(tipo, conexion, token):
             # sin terminar, no asumimos que la serie esté libre.
             for pagina in range(1, 11):
                 r = conexion["http_get"](BASE + "/" + modulo + "/search",
-                    headers=headers, params={"criteria": f"({campo}:starts_with:{inicio // 1000})",
+                    headers=headers, params={"criteria": (
+                        f"(({campo}:starts_with:{inicio // 1000})"
+                        f"and({campo}:equals:{etiqueta}))"
+                        if tipo == "cotizacion"
+                        else f"({campo}:starts_with:{inicio // 1000})"
+                    ),
                     "fields": "id," + campo, "per_page": 200, "page": pagina},
                     timeout=20, allow_redirects=False)
                 if pagina > 1 and r.status_code == 204:

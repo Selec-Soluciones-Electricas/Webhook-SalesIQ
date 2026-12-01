@@ -46,6 +46,12 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
     telefono = _dato(datos, "telefono_cliente")
     correo = _dato(datos, "email_cliente")
     telefono = telefono if validar_telefono_retell(telefono) else None
+    telefono_desde_llamada = False
+    if not telefono and llamada.get("direction") == "inbound":
+        entrante = llamada.get("from_number")
+        if validar_telefono_retell(entrante):
+            telefono = entrante.strip()
+            telefono_desde_llamada = True
     correo = correo if validar_email_retell(correo) else None
     contacto = {
         "telefono_cliente": telefono,
@@ -79,6 +85,7 @@ def clasificar_cotizacion_interrumpida(llamada, agente, faltantes):
         "finalizacion_anticipada": llamada["disconnection_reason"] == "user_hangup",
         "resumen": resumen,
         "contacto": contacto,
+        **({"telefono_desde_llamada": True} if telefono_desde_llamada else {}),
         "faltantes": [str(f)[:100] for f in faltantes if isinstance(f, str) and f.strip()][:25],
     }
 
@@ -119,6 +126,8 @@ def preparar_borrador_caso_cotizacion_interrumpida(clasificacion):
     ):
         dato = contacto.get(clave)
         if isinstance(dato, str) and dato.strip():
+            if clave == "telefono_cliente" and clasificacion.get("telefono_desde_llamada"):
+                etiqueta = "Telefono entrante (sin confirmar)"
             partes.append(etiqueta + ": " + dato.strip()[:3000])
     resumen = clasificacion.get("resumen")
     if isinstance(resumen, str) and resumen.strip():

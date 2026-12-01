@@ -212,13 +212,13 @@ def _responsable_caso(tipo):
     return None
 
 
-def _buscar_caso_unico(c, token, call_id):
+def _buscar_caso_unico(c, token, call_id, *, incluir_asunto=False):
     """200 ambiguo jamás cuenta como ausencia; 204 significa ausencia."""
     try:
         r = c["http_get"](BASE + "/Cases/search",
             headers={"Authorization": "Zoho-oauthtoken " + token},
             params={"criteria": f"({CAMPO_UNICO}:equals:{call_id})",
-                    "fields": f"id,{CAMPO_UNICO}", "per_page": 200},
+                    "fields": f"id,{CAMPO_UNICO}" + (",Subject" if incluir_asunto else ""), "per_page": 200},
             timeout=20, allow_redirects=False)
         if r.status_code == 204:
             return {"estado": "no_encontrado"}
@@ -230,6 +230,7 @@ def _buscar_caso_unico(c, token, call_id):
         if not isinstance(filas, list) or not filas or not isinstance(info, dict) or info.get("more_records") is not False:
             return _bloqueado("busqueda_casos_incompleta")
         coincidencias = set()
+        asuntos = {}
         for fila in filas:
             if not isinstance(fila, dict):
                 return _bloqueado("fila_casos_invalida")
@@ -239,13 +240,41 @@ def _buscar_caso_unico(c, token, call_id):
             if NUM.fullmatch(registro) is None:
                 return _bloqueado("id_caso_invalido")
             coincidencias.add(registro)
+            asuntos[registro] = fila.get("Subject")
         if len(coincidencias) == 1:
-            return {"estado": "ya_registrado", "case_id": next(iter(coincidencias))}
+            ident = next(iter(coincidencias))
+            return {"estado": "ya_registrado", "case_id": ident,
+                    **({"asunto": asuntos[ident]} if incluir_asunto else {})}
         if len(coincidencias) > 1:
             return _bloqueado("casos_duplicados")
         return _bloqueado("busqueda_casos_sin_coincidencia_exacta")
     except Exception:
         return _bloqueado("busqueda_casos_inconclusa")
+
+
+def _resolver_clave_caso(c, token, call_id, tipo):
+    from services.sofia.solicitudes_multiples import activa, clave_secundaria, tipo_asunto
+    if not activa():
+        return _buscar_caso_unico(c, token, call_id), call_id
+    secundaria = clave_secundaria(call_id, tipo)
+    original = _buscar_caso_unico(c, token, call_id, incluir_asunto=True)
+    if original["estado"] not in ("no_encontrado", "ya_registrado"):
+        return original, call_id
+    adicional = _buscar_caso_unico(c, token, secundaria, incluir_asunto=True)
+    if adicional["estado"] not in ("no_encontrado", "ya_registrado"):
+        return adicional, secundaria
+    tipo_original = tipo_asunto(original.get("asunto"))
+    if original["estado"] == "ya_registrado" and tipo_original is None:
+        return _bloqueado("tipo_caso_existente_no_verificable"), call_id
+    if adicional["estado"] == "ya_registrado":
+        if tipo_asunto(adicional.get("asunto")) != tipo or tipo_original == tipo:
+            return _bloqueado("casos_categoria_inconsistente"), secundaria
+        return adicional, secundaria
+    if original["estado"] == "ya_registrado":
+        if tipo_original == tipo:
+            return original, call_id
+        return {"estado": "no_encontrado"}, secundaria
+    return original, call_id
 
 
 def _clasificacion_valida(clasificacion, config):
@@ -310,9 +339,10 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         token = c["obtener_token"]()
         if not isinstance(token, str) or not token:
             return _bloqueado("token_no_disponible")
-        previo = _buscar_caso_unico(c, token, call_id)
+        previo, clave_caso = _resolver_clave_caso(c, token, call_id, clasificacion["tipo"])
         if previo["estado"] != "no_encontrado":
             return previo
+        campos[CAMPO_UNICO] = clave_caso
         responsable = _responsable_caso(clasificacion["tipo"])
         if responsable is None:
             return _bloqueado("responsable_no_configurado")
@@ -351,12 +381,13 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         if not isinstance(registros, list) or len(registros) != 1 or not isinstance(registros[0], dict):
             return _bloqueado("caso_creado_sin_verificacion", "resultado_incierto")
         caso = registros[0]
-        if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != call_id or caso.get("Subject") != campos["Subject"]:
+        if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != clave_caso or caso.get("Subject") != campos["Subject"]:
             return _bloqueado("caso_creado_inconsistente", "resultado_incierto")
         propietario = caso.get("Owner")
         if not isinstance(propietario, dict) or str(propietario.get("id") or "") != responsable:
             return _bloqueado("responsable_caso_no_verificado", "resultado_incierto")
-        return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"]}
+        return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"],
+                **({"clave_caso": clave_caso} if clave_caso != call_id else {})}
     except Exception as exc:
         import logging
         marco = exc.__traceback__

@@ -50,9 +50,11 @@ def procesar_cron_casos_comerciales(resultado, *, diagnosticar=None, escribir=No
             from services.sofia.notificaciones_casos_comerciales import _destinatarios
             if not _destinatarios("cotizacion_incompleta", False):
                 return {"estado": "bloqueado", "motivo": "comercial_sin_destinatario"}
-        if c["call_id"] in vistos:
+        from services.sofia.solicitudes_multiples import activa
+        clave = (c["call_id"], c["tipo"]) if activa() else c["call_id"]
+        if clave in vistos:
             return {"estado": "bloqueado", "motivo": "duplicado_en_lote"}
-        vistos.add(c["call_id"])
+        vistos.add(clave)
         lista.append(c)
     if not lista:
         return {"estado": "casos_sin_nuevas", "recuento": {"creados": 0, "ya_registrados": 0}}

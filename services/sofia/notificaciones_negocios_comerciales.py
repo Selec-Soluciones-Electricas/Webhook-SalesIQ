@@ -141,6 +141,8 @@ def notificar_negocio_comercial_creado(decision, llamada, *, conexion=None, http
             **({"cc": destinatarios[1:]} if not prueba else {}),
             "content": contenido, "mail_format": "html",
         }]}
+        from services.sofia.audio_correo import adjuntar_audio
+        adjuntar_audio(payload, call_id, token)
         enviar = http_post if http_post is not None else requests.post
         respuesta = enviar(
             BASE + "/Deals/" + deal_id + "/actions/send_mail",

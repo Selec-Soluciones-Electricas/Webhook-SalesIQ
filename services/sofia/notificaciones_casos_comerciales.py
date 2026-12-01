@@ -92,7 +92,11 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
         asunto_valido = numero_sofia is not None or (
             isinstance(asunto, str) and asunto.startswith("SOFIA_" + tipo.upper() + "_")
         )
-        if (str(caso.get("id")) != caso_id or caso.get("ID_de_llamada_Retell") != call_id
+        from services.sofia.solicitudes_multiples import clave_secundaria
+        clave_caso = decision.get("clave_caso", call_id)
+        if clave_caso not in (call_id, clave_secundaria(call_id, tipo)):
+            return {"estado": "bloqueado", "motivo": "clave_caso_invalida"}
+        if (str(caso.get("id")) != caso_id or caso.get("ID_de_llamada_Retell") != clave_caso
                 or not asunto_valido
                 or not isinstance(descripcion, str) or call_id not in descripcion):
             return {"estado": "bloqueado", "motivo": "caso_inconsistente"}
@@ -123,6 +127,8 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
                    **({"cc": destinos[1:]} if not prueba else {}),
                    "subject": ("[PRUEBA SOFIA] " if prueba else "[SOFIA] ") + asunto_mail,
                    "content": contenido, "mail_format": "html"}]}
+        from services.sofia.audio_correo import adjuntar_audio
+        adjuntar_audio(payload, call_id, token)
         enviar = http_post if http_post is not None else requests.post
         envio = enviar(BASE + "/Cases/" + caso_id + "/actions/send_mail",
             headers={**h, "Content-Type": "application/json"}, json=payload,

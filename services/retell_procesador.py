@@ -453,7 +453,12 @@ def procesar_pendientes_sofia(
         )
 
     # Revisar primero las llamadas mas antiguas.
-    for llamada in reversed(llamadas):
+    # Solo el cron comercial opt-in proyecta las solicitudes independientes.
+    desde = reversed(llamadas)
+    if simulacion and incluir_cotizaciones_sandbox:
+        from services.sofia.solicitudes_multiples import separar
+        desde = (parte for original in desde for parte in separar(original))
+    for llamada in desde:
 
         clasificacion = clasificar_llamada_recuperacion(
             llamada,

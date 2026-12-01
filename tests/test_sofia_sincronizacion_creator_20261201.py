@@ -293,7 +293,12 @@ class PruebasCreator(unittest.TestCase):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
         nodo = next(n for n in arbol.body if isinstance(n, ast.FunctionDef)
                     and n.name == "_con_creator")
-        contexto = {"_encendido": lambda _variable: True}
+        from types import SimpleNamespace
+
+        contexto = {
+            "_encendido": lambda _variable: True,
+            "os": SimpleNamespace(getenv=lambda _variable: None),
+        }
         exec(compile(ast.Module(body=[nodo], type_ignores=[]), str(archivo), "exec"), contexto)
         with patch("services.sofia.sincronizacion_creator_produccion.sincronizar_licitacion_sofia",
                    return_value={"estado": "sincronizado", "creator_id": CREATOR_LIC_ID}):

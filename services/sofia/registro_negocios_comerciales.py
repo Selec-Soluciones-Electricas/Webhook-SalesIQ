@@ -130,6 +130,29 @@ def _con_creator(resultado, borrador, call_id, token, conexion):
         return resultado
     if resultado.get("estado") not in ("creado", "ya_registrado"):
         return resultado
+
+    lista = os.getenv("SOFIA_PROD_COMMERCIAL_CREATOR_CALL_IDS")
+    if lista is not None:
+        permitidos = {v.strip() for v in lista.split(",")}
+
+        if not all(CALL_RE.fullmatch(v) for v in permitidos):
+            motivo = "lista_recuperacion_invalida"
+        elif call_id not in permitidos:
+            motivo = "fuera_de_recuperacion"
+        else:
+            motivo = None
+
+        if motivo:
+            import logging
+            logging.getLogger(__name__).warning(
+                "[SOFIA CREATOR] llamada=%s estado=omitido motivo=%s",
+                call_id[-6:], motivo,
+            )
+            return dict(
+                resultado,
+                creator_estado="omitido",
+                creator_motivo=motivo,
+            )
     try:
         from services.sofia.sincronizacion_creator_produccion import (
             sincronizar_licitacion_sofia,

@@ -455,7 +455,12 @@ def sincronizar_licitacion_sofia(
     )
     if deal is None or deal.get("Retell_Call_ID") != call_id:
         return _estado("deal_crm_no_verificable")
-    if deal.get("Lead_Source") != "Llamada entrante" or deal.get("Type") != "Llamada telefónica":
+    if (
+        str(deal.get("Lead_Source") or "").strip().casefold()
+        != "llamada entrante"
+        or str(deal.get("Type") or "").strip().casefold()
+        != "llamada telef\u00f3nica"
+    ):
         return _estado("deal_no_es_de_sofia")
     account_id = _id((deal.get("Account_Name") or {}).get("id"))
     contact_id = _id((deal.get("Contact_Name") or {}).get("id"))

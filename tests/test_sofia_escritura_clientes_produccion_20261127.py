@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-from services.sofia.escritura_clientes_produccion import resolver_clientes_cotizacion_comercial, clave_contacto_sofia
+from services.sofia.escritura_clientes_produccion import resolver_clientes_cotizacion_comercial, clave_contacto_sofia, _insertar
 
 ENV = {"SOFIA_PROD_COMMERCIAL_ENABLED": "true",
        "SOFIA_PROD_COMMERCIAL_CLIENTS_WRITES_ENABLED": "true"}
@@ -31,6 +31,21 @@ class EscrituraClientesSegura(unittest.TestCase):
     def resolver(self, borrador=BORRADOR, **kwargs):
         return resolver_clientes_cotizacion_comercial(
             borrador, conexion=self.conexion, http_post=self.post, **kwargs)
+
+    def test_workflow_creator_cuentas_apagado_por_defecto(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.post.return_value = resp(201, {"data": [{"code": "SUCCESS", "status": "success", "details": {"id": "100"}}]})
+            resultado = _insertar(self.conexion, "token_test", "Accounts", {"Account_Name": "Prueba"}, self.post)
+            self.assertEqual(resultado["estado"], "creado")
+            self.assertEqual(self.post.call_args.kwargs["json"]["trigger"], [])
+
+    def test_workflow_creator_solo_accounts_con_optin(self):
+        with patch.dict(os.environ, {"SOFIA_PROD_COMMERCIAL_CREATOR_ACCOUNTS_WORKFLOW_ENABLED": "true"}, clear=True):
+            self.post.return_value = resp(201, {"data": [{"code": "SUCCESS", "status": "success", "details": {"id": "100"}}]})
+            _insertar(self.conexion, "token_test", "Accounts", {"Account_Name": "Prueba"}, self.post)
+            self.assertEqual(self.post.call_args.kwargs["json"]["trigger"], ["workflow"])
+            _insertar(self.conexion, "token_test", "Contacts", {"Last_Name": "Prueba"}, self.post)
+            self.assertEqual(self.post.call_args.kwargs["json"]["trigger"], [])
 
     def test_por_defecto_no_hace_peticion(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -131,6 +146,41 @@ class EscrituraClientesSegura(unittest.TestCase):
             self.assertEqual(self.resolver(autorizar=True)["estado"], "resultado_incierto")
             self.assertEqual(self.post.call_count, 1)
 
+
+    def test_workflow_creator_solo_para_cuentas_autorizadas(self):
+        from services.sofia.escritura_clientes_produccion import _insertar
+
+        casos = [
+            ("Accounts", "false", []),
+            ("Accounts", "true", ["workflow"]),
+            ("Contacts", "true", []),
+        ]
+
+        for modulo, activado, esperado in casos:
+            with self.subTest(modulo=modulo, activado=activado):
+                post = Mock(return_value=resp(201, {
+                    "data": [{
+                        "code": "SUCCESS",
+                        "status": "success",
+                        "details": {"id": "100"},
+                    }]
+                }))
+
+                with patch.dict(os.environ, {
+                    "SOFIA_PROD_COMMERCIAL_CREATOR_ACCOUNTS_WORKFLOW_ENABLED": activado
+                }, clear=True):
+                    _insertar(
+                        self.conexion,
+                        "token_test",
+                        modulo,
+                        {"Account_Name": "Prueba"},
+                        post,
+                    )
+
+                self.assertEqual(
+                    post.call_args.kwargs["json"]["trigger"],
+                    esperado,
+                )
 
 if __name__ == "__main__":
     unittest.main()

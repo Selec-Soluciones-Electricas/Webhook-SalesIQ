@@ -97,12 +97,18 @@ def _listar_busqueda_segura(conexion, token, modulo, campo, valor, *, account_id
 
 def _insertar(conexion, token, modulo, datos, http_post):
     """Un POST por entidad, sin reintento ante error o resultado incierto."""
+    # Por defecto no se dispara ningun workflow. El opt-in alcanza
+    # SOLO a Accounts; Contacts conserva la proteccion anterior.
+    activar_workflow_cuenta = (
+        modulo == "Accounts"
+        and _activo("SOFIA_PROD_COMMERCIAL_CREATOR_ACCOUNTS_WORKFLOW_ENABLED")
+    )
     try:
         resp = http_post(
             f"{BASE}/{modulo}",
             headers={"Authorization": "Zoho-oauthtoken " + token,
                      "Content-Type": "application/json"},
-            json={"data": [datos], "trigger": []},
+            json={"data": [datos], "trigger": (["workflow"] if activar_workflow_cuenta else [])},
             timeout=20, allow_redirects=False,
         )
         cuerpo = resp.json()

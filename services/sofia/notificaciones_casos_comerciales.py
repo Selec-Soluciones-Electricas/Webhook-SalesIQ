@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from services.sofia import numeracion_nombres
+
 from services.sofia.crm_produccion import obtener_conexion_produccion
 from services.sofia.casos_comerciales import BASE, ID, NUM
 
@@ -43,22 +45,8 @@ def _destinatarios(tipo, prueba):
     if not (_activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED") and
             _activo("SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED")):
         return None
-    if tipo == "cotizacion_incompleta":
-        # Destino comercial independiente: nunca reutilizar destinatarios
-        # de postventa o consultas sin autorizacion explicita.
-        correo = os.getenv("SOFIA_MAIL_COMERCIAL_SEGUIMIENTO", "").strip()
-        return ([{"email": correo, "user_name": "Seguimiento comercial"}]
-                if EMAIL.fullmatch(correo) else None)
-    if tipo == "postventa":
-        nombres = ("DEIVYS", "CAROLINA", "LUIS")
-    elif tipo == "consulta":
-        nombres = ("PATRICIO", "CAROLINA", "LUIS")
-    else:
-        return None
-    correos = [os.getenv("SOFIA_MAIL_" + n, "").strip() for n in nombres]
-    if any(EMAIL.fullmatch(c) is None for c in correos) or len({c.lower() for c in correos}) != 3:
-        return None
-    return [{"email": c, "user_name": n.title()} for n, c in zip(nombres, correos)]
+    from services.sofia.destinatarios_comerciales import destinatarios_reales
+    return destinatarios_reales(tipo)
 
 
 def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, http_post=None):
@@ -100,8 +88,12 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
         caso = datos[0]
         descripcion = caso.get("Description")
         asunto = caso.get("Subject")
+        numero_sofia = numeracion_nombres.numero_visible(tipo, asunto)
+        asunto_valido = numero_sofia is not None or (
+            isinstance(asunto, str) and asunto.startswith("SOFIA_" + tipo.upper() + "_")
+        )
         if (str(caso.get("id")) != caso_id or caso.get("ID_de_llamada_Retell") != call_id
-                or not isinstance(asunto, str) or not asunto.startswith("SOFIA_" + tipo.upper() + "_")
+                or not asunto_valido
                 or not isinstance(descripcion, str) or call_id not in descripcion):
             return {"estado": "bloqueado", "motivo": "caso_inconsistente"}
         if prueba:
@@ -112,6 +104,9 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
 
         numero = str(caso.get("Case_Number") or "")
         numero = numero if numero and not (numero.isdecimal() and len(numero) > 12) else "S-" + caso_id[-8:]
+        if numero_sofia is not None:
+            numero = str(numero_sofia)
+        asunto_mail = asunto if numero_sofia is not None else "Nuevo Caso de " + tipo + " #" + numero
         url_caso = f"https://crm.zoho.com/crm/{ORG_UI}/tab/Cases/{caso_id}"
         contenido = (
             "<p>Se creó un nuevo Caso de Sofía para gestión.</p>"
@@ -124,8 +119,9 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
             "<p>Mensaje automático del sistema Sofía — SELEC.</p>"
         )
         payload = {"data": [{"from": {"email": from_email, "user_name": "Sofía - SELEC"},
-                   "to": destinos,
-                   "subject": ("[PRUEBA SOFIA] " if prueba else "[SOFIA] ") + "Nuevo Caso de " + tipo + " #" + numero,
+                   "to": destinos[:1],
+                   **({"cc": destinos[1:]} if not prueba else {}),
+                   "subject": ("[PRUEBA SOFIA] " if prueba else "[SOFIA] ") + asunto_mail,
                    "content": contenido, "mail_format": "html"}]}
         enviar = http_post if http_post is not None else requests.post
         envio = enviar(BASE + "/Cases/" + caso_id + "/actions/send_mail",

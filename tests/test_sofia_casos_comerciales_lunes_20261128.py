@@ -23,6 +23,7 @@ ENV = {
     "SOFIA_PROD_REAL_CASES_ALLOWED_CALL_ID": "call_prueba_lunes",
     "SOFIA_PROD_REAL_CASES_START_MS": str(INICIO),
     "SOFIA_PROD_REAL_CASES_MAX_PER_RUN": "1",
+    "SOFIA_RETELL_CALL_URL_TEMPLATE": "https://app.retellai.com/calls/{call_id}",
 }
 CLASIFICACION = {
     "estado": "candidata_caso", "tipo": "postventa", "tipo_solicitud": "postventa",
@@ -47,7 +48,7 @@ def conexion(respuestas):
 
 def metadatos(unico=True):
     campos = []
-    for n in ("Subject", "Status", "Case_Origin", "Description", "ID_de_llamada_Retell"):
+    for n in ("Subject", "Status", "Case_Origin", "Description", "ID_de_llamada_Retell", "Owner"):
         campos.append({"api_name": n, "operation_type": {"api_create": True},
                        "unique": (unico and n == "ID_de_llamada_Retell")})
     return respuesta(200, {"fields": campos})
@@ -112,6 +113,7 @@ class CasosComercialesSeguro(unittest.TestCase):
         c = conexion([
             respuesta(204),
             respuesta(200, {"data": [{"id": "100", "ID_de_llamada_Retell": "call_prueba_lunes",
+                                     "Owner": {"id": "4358923000005305004"},
                                      "Subject": "SOFIA_POSTVENTA_" + __import__('hashlib').sha256(b'call_prueba_lunes').hexdigest()[:24].upper()}]}),
         ])
         post = Mock(return_value=respuesta(201, {"data": [{"code": "SUCCESS", "status": "success", "details": {"id": "100"}}]}))
@@ -120,6 +122,8 @@ class CasosComercialesSeguro(unittest.TestCase):
                                         diagnosticar=lambda: {"estado": "listo"})
         self.assertEqual(r, {"estado": "creado", "case_id": "100", "prueba": True})
         data = post.call_args.kwargs["json"]["data"][0]
+        self.assertEqual(data["Owner"]["id"], "4358923000005305004")
+        self.assertIn("https://app.retellai.com/calls/call_prueba_lunes", data["Description"])
         self.assertTrue(data["Registro_de_prueba_Sof_a"])
         self.assertIn("finalizó anticipadamente", data["Description"])
         self.assertIn("Campos pendientes", data["Description"])
@@ -209,6 +213,30 @@ class CasosComercialesSeguro(unittest.TestCase):
                                                  CLASIFICACION, conexion=c, http_post=post)
         self.assertEqual(out["estado"], "enviado")
         self.assertEqual(post.call_args.kwargs["json"]["data"][0]["to"][0]["email"], "ederth@selec.cl")
+
+    def test_correo_real_postventa_to_y_cc(self):
+        caso = {"id": "100", "Subject": "SOFIA_POSTVENTA_ABC",
+                "Description": "Call ID: call_prueba_lunes",
+                "Registro_de_prueba_Sof_a": False, "ID_de_llamada_Retell": "call_prueba_lunes"}
+        c = conexion([respuesta(200, {"data": [caso]})])
+        post = Mock(return_value=respuesta(200, {"data": [{"code": "SUCCESS", "status": "success"}]}))
+        env = {**ENV,
+               "SOFIA_PROD_REAL_CASES_MAILS_ENABLED": "true",
+               "SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED": "true",
+               "SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED": "true",
+               "SOFIA_PROD_REAL_CASES_MAIL_FROM": "sender@example.com",
+               "SOFIA_MAIL_DEIVYS": "deivys@example.com",
+               "SOFIA_MAIL_ELIAN": "elian@example.com",
+               "SOFIA_MAIL_CAROLINA": "carolina@example.com",
+               "SOFIA_MAIL_LUIS": "luis@example.com"}
+        with patch.dict(os.environ, env, clear=True):
+            out = notificar_caso_comercial_creado({"estado": "creado", "case_id": "100", "prueba": False},
+                                                 CLASIFICACION, conexion=c, http_post=post)
+        self.assertEqual(out["estado"], "enviado")
+        mail = post.call_args.kwargs["json"]["data"][0]
+        self.assertEqual([x["email"] for x in mail["to"]], ["deivys@example.com"])
+        self.assertEqual([x["email"] for x in mail["cc"]],
+                         ["ederth@selec.cl", "elian@example.com", "carolina@example.com", "luis@example.com"])
 
     def test_correo_no_reenvia_ya_registrado(self):
         post = Mock()

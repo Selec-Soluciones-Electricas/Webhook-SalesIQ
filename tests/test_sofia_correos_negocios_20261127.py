@@ -70,6 +70,21 @@ class AvisoNegocio(unittest.TestCase):
         self.assertIn("Abrir llamada", payload["content"])
         self.assertIn("cantidad 2", payload["content"])
 
+    def test_correo_real_to_y_cc(self):
+        env = {**ENV_MAIL,
+               "SOFIA_PROD_COMMERCIAL_DEALS_MAIL_REAL_RECIPIENTS_ENABLED": "true",
+               "SOFIA_PROD_COMMERCIAL_DEALS_MAIL_REAL_RECIPIENTS_APPROVED": "true",
+               "SOFIA_MAIL_PATRICIO": "patricio@example.com",
+               "SOFIA_MAIL_ELIAN": "elian@example.com",
+               "SOFIA_MAIL_CAROLINA": "carolina@example.com",
+               "SOFIA_MAIL_LUIS": "luis@example.com"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self.enviar()["estado"], "enviado")
+        mail = self.post.call_args.kwargs["json"]["data"][0]
+        self.assertEqual([x["email"] for x in mail["to"]], ["patricio@example.com"])
+        self.assertEqual([x["email"] for x in mail["cc"]],
+                         ["ederth@selec.cl", "elian@example.com", "carolina@example.com", "luis@example.com"])
+
     def test_sin_aprobacion_destinatarios_reales_bloquea(self):
         env = {**ENV_MAIL, "SOFIA_PROD_COMMERCIAL_DEALS_MAIL_REAL_RECIPIENTS_ENABLED": "true",
                "SOFIA_PROD_COMMERCIAL_DEALS_MAIL_TO": "gerencia@selec.cl"}

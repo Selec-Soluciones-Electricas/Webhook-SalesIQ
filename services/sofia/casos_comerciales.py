@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from services.sofia import numeracion_nombres
+
 from services.sofia.crm_produccion import obtener_conexion_produccion
 from services.retell_casos import preparar_borrador_caso_consulta
 
@@ -19,7 +21,7 @@ NUM = re.compile(r"[0-9]+\Z")
 CAMPO_UNICO = "ID_de_llamada_Retell"
 CAMPOS_REQUERIDOS = (
     "Subject", "Status", "Case_Origin", "Description",
-    CAMPO_UNICO,
+    CAMPO_UNICO, "Owner",
 )
 
 
@@ -201,6 +203,15 @@ def _ajustar_prioridad_caso(campos, preflight):
     return campos
 
 
+def _responsable_caso(tipo):
+    # IDs del mismo CRM confirmados en el Deluge de SELEC.
+    if tipo == "postventa":
+        return "4358923000005305004"
+    if tipo in ("consulta", "cotizacion_incompleta"):
+        return "4358923000098163001"
+    return None
+
+
 def _buscar_caso_unico(c, token, call_id):
     """200 ambiguo jamás cuenta como ausencia; 204 significa ausencia."""
     try:
@@ -264,6 +275,7 @@ def _clasificacion_valida(clasificacion, config):
     return True
 
 
+@numeracion_nombres.serializar
 def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
                             http_post=None, diagnosticar=None, configuracion=None):
     """Una sola creación con GET de verificación; nunca reintenta POST."""
@@ -301,6 +313,20 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         previo = _buscar_caso_unico(c, token, call_id)
         if previo["estado"] != "no_encontrado":
             return previo
+        responsable = _responsable_caso(clasificacion["tipo"])
+        if responsable is None:
+            return _bloqueado("responsable_no_configurado")
+        campos["Owner"] = {"id": responsable}
+        from services.sofia.notificaciones_casos_comerciales import _url_retell
+        enlace = _url_retell(call_id)
+        if not enlace:
+            return _bloqueado("enlace_retell_no_configurado")
+        campos["Description"] += "\n\nEnlace de llamada Retell: " + enlace
+        if numeracion_nombres.activa():
+            nombre = numeracion_nombres.nombre_siguiente(clasificacion["tipo"], c, token)
+            if nombre is None:
+                return _bloqueado("numeracion_no_disponible")
+            campos["Subject"] = nombre
         enviar = http_post if http_post is not None else requests.post
         r = enviar(BASE + "/Cases",
             headers={"Authorization": "Zoho-oauthtoken " + token,
@@ -316,7 +342,7 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
             return _bloqueado("respuesta_caso_incierta", "resultado_incierto")
         v = c["http_get"](BASE + "/Cases/" + ident,
             headers={"Authorization": "Zoho-oauthtoken " + token},
-            params={"fields": f"id,{CAMPO_UNICO},Subject,Description"},
+            params={"fields": f"id,{CAMPO_UNICO},Subject,Description,Owner"},
             timeout=20, allow_redirects=False)
         if v.status_code != 200:
             return _bloqueado("caso_creado_sin_verificacion", "resultado_incierto")
@@ -327,6 +353,9 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         caso = registros[0]
         if str(caso.get("id")) != ident or caso.get(CAMPO_UNICO) != call_id or caso.get("Subject") != campos["Subject"]:
             return _bloqueado("caso_creado_inconsistente", "resultado_incierto")
+        propietario = caso.get("Owner")
+        if not isinstance(propietario, dict) or str(propietario.get("id") or "") != responsable:
+            return _bloqueado("responsable_caso_no_verificado", "resultado_incierto")
         return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"]}
     except Exception as exc:
         import logging

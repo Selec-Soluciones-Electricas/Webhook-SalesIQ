@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from services.sofia import numeracion_nombres
+
 from services.sofia.crm_produccion import obtener_conexion_produccion
 
 BASE = "https://www.zohoapis.com/crm/v8"
@@ -41,13 +43,8 @@ def _destinatarios():
 
     if not _activo("SOFIA_PROD_COMMERCIAL_DEALS_MAIL_REAL_RECIPIENTS_APPROVED"):
         return None, False
-    raw = os.getenv("SOFIA_PROD_COMMERCIAL_DEALS_MAIL_TO", "")
-    direcciones = [e.strip() for e in raw.split(",")]
-    if not direcciones or len(direcciones) > 6 or any(not _correo(e) for e in direcciones):
-        return None, False
-    if len(set(e.lower() for e in direcciones)) != len(direcciones):
-        return None, False
-    return [{"email": e} for e in direcciones], False
+    from services.sofia.destinatarios_comerciales import destinatarios_reales
+    return destinatarios_reales("cotizacion"), False
 
 
 def _enlace_retell(call_id):
@@ -127,7 +124,7 @@ def notificar_negocio_comercial_creado(decision, llamada, *, conexion=None, http
             return _bloquear("descripcion_invalida")
 
         enlace_crm = "https://crm.zoho.com/crm/" + ORG_UI + "/tab/Deals/" + deal_id
-        asunto = ("[PRUEBA CORREO SOFIA] " if prueba else "[SOFIA] ") + "Nuevo Negocio de cotización"
+        asunto = ("[PRUEBA CORREO SOFIA] " if prueba else "[SOFIA] ") + (nombre if numeracion_nombres.numero_visible("cotizacion", nombre) is not None else "Nuevo Negocio de cotización")
         contenido = (
             "<p>Se creó un nuevo Negocio de cotización atendido por Sofía.</p>"
             "<p><b>Negocio:</b> " + escape(nombre[:300]) + "<br>"
@@ -140,7 +137,8 @@ def notificar_negocio_comercial_creado(decision, llamada, *, conexion=None, http
         )
         payload = {"data": [{
             "from": {"email": remitente, "user_name": "Sofía - SELEC"},
-            "to": destinatarios, "subject": asunto,
+            "to": destinatarios[:1], "subject": asunto,
+            **({"cc": destinatarios[1:]} if not prueba else {}),
             "content": contenido, "mail_format": "html",
         }]}
         enviar = http_post if http_post is not None else requests.post

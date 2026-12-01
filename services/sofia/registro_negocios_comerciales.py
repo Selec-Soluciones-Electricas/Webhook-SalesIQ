@@ -12,6 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
+from services.sofia import numeracion_nombres
+
 from services.sofia.cotizaciones_sandbox import (
     preparar_borrador_cotizacion_sandbox,
     preparar_registros_cotizacion_sandbox,
@@ -147,6 +149,7 @@ def _con_creator(resultado, borrador, call_id, token, conexion):
     return respuesta
 
 
+@numeracion_nombres.serializar
 def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http_post=None):
     """Crea un solo Negocio vinculado, luego de resolver Cuenta y Contacto.
 
@@ -260,6 +263,11 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
     previo = _buscar_negocio_unico(conex_token, token, call_id)
     if previo["estado"] != "no_encontrado":
         return _con_creator(previo, borrador, call_id, token, conex_token)
+    if numeracion_nombres.activa():
+        nombre = numeracion_nombres.nombre_siguiente("cotizacion", conex_token, token)
+        if nombre is None:
+            return _bloqueado("numeracion_no_disponible")
+        negocio["Deal_Name"] = nombre
     try:
         respuesta = http_post(
             BASE + "/Deals",

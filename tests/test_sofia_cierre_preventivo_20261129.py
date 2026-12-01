@@ -107,7 +107,7 @@ class CasosEsquema(unittest.TestCase):
         self.assertEqual(campos['Priority'], 'Alta')
 
     def test_diagnostico_devuelve_prioridad_status_origen(self):
-        nombres = ['Subject', 'Status', 'Case_Origin', 'Priority', 'Description', 'ID_de_llamada_Retell']
+        nombres = ['Subject', 'Status', 'Case_Origin', 'Priority', 'Description', 'ID_de_llamada_Retell', 'Owner']
         fields = []
         for n in nombres:
             fields.append({'api_name': n, 'operation_type': {'api_create': True},
@@ -163,15 +163,16 @@ class CasoCreacionPrioridad(unittest.TestCase):
         respuestas = [
             _resp(204),
             _resp(200, {'data': [{'id': '123456', 'ID_de_llamada_Retell': ident,
-                                  'Subject': asunto}]})
+                                  'Subject': asunto, 'Owner': {'id': '4358923000098163001'}}]})
         ]
         c = {'base': 'https://www.zohoapis.com', 'obtener_token': lambda: 'token_prueba',
              'http_get': Mock(side_effect=respuestas)}
         post = Mock(return_value=_resp(201, {'data': [{'code': 'SUCCESS', 'status': 'success',
                                                       'details': {'id': '123456'}}]}))
-        r = registrar_caso_comercial(cls, autorizar=True, conexion=c,
-            http_post=post, diagnosticar=lambda: {'estado': 'listo', 'opciones': OPCIONES},
-            configuracion=cfg)
+        with patch.dict(os.environ, {"SOFIA_RETELL_CALL_URL_TEMPLATE": "https://app.retellai.com/calls/{call_id}"}):
+            r = registrar_caso_comercial(cls, autorizar=True, conexion=c,
+                http_post=post, diagnosticar=lambda: {'estado': 'listo', 'opciones': OPCIONES},
+                configuracion=cfg)
         self.assertEqual(r['estado'], 'creado')
         payload = post.call_args.kwargs['json']['data'][0]
         self.assertEqual(payload['Priority'], 'High')

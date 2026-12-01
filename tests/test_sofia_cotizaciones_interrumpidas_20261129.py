@@ -214,9 +214,12 @@ class CasosSeparados(unittest.TestCase):
             self.assertIsNone(_destinatarios('cotizacion_incompleta', False))
         env = {'SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_ENABLED': 'true',
                'SOFIA_PROD_REAL_CASES_MAIL_REAL_RECIPIENTS_APPROVED': 'true',
-               'SOFIA_MAIL_COMERCIAL_SEGUIMIENTO': 'comercial@example.com'}
+               'SOFIA_MAIL_PATRICIO': 'patricio@example.com',
+               'SOFIA_MAIL_ELIAN': 'elian@example.com',
+               'SOFIA_MAIL_CAROLINA': 'carolina@example.com',
+               'SOFIA_MAIL_LUIS': 'luis@example.com'}
         with patch.dict(os.environ, env, clear=True):
-            self.assertEqual(_destinatarios('cotizacion_incompleta', False)[0]['email'], 'comercial@example.com')
+            self.assertEqual(_destinatarios('cotizacion_incompleta', False)[0]['email'], 'patricio@example.com')
 
     def test_notificacion_caso_interrumpido_incluye_enlaces_y_destino_de_prueba(self):
         from services.sofia.notificaciones_casos_comerciales import (
@@ -287,14 +290,16 @@ class CasosSeparados(unittest.TestCase):
             r.json.return_value = {} if body is None else body
             return r
         respuestas = [resp(204), resp(200, {'data': [{
-            'id': '123456', 'ID_de_llamada_Retell': CALL_ID, 'Subject': asunto
+            'id': '123456', 'ID_de_llamada_Retell': CALL_ID, 'Subject': asunto,
+            'Owner': {'id': '4358923000098163001'}
         }]})]
         conexion = {'base': 'https://www.zohoapis.com', 'obtener_token': lambda: 'token_prueba',
                     'http_get': Mock(side_effect=respuestas)}
         post = Mock(return_value=resp(201, {'data': [{'code': 'SUCCESS',
             'status': 'success', 'details': {'id': '123456'}}]}))
-        r = registrar_caso_comercial(cls(), autorizar=True,
-            conexion=conexion, http_post=post, diagnosticar=lambda: {'estado': 'listo'}, configuracion=config())
+        with patch.dict(os.environ, {"SOFIA_RETELL_CALL_URL_TEMPLATE": "https://app.retellai.com/calls/{call_id}"}):
+            r = registrar_caso_comercial(cls(), autorizar=True,
+                conexion=conexion, http_post=post, diagnosticar=lambda: {'estado': 'listo'}, configuracion=config())
         self.assertEqual(r['estado'], 'creado')
         payload = post.call_args.kwargs['json']['data'][0]
         self.assertEqual(payload['Subject'], asunto)

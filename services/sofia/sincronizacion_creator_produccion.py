@@ -7,6 +7,7 @@ El interruptor de ejecución está en registro_negocios_comerciales.py.
 
 from datetime import datetime
 import os
+from html import escape
 from decimal import Decimal, InvalidOperation
 import re
 from zoneinfo import ZoneInfo
@@ -400,10 +401,38 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
     ):
         return None
 
+    lineas_notas = []
+
+    for producto in borrador["productos"]:
+        descripcion = " ".join(
+            str(producto.get("descripcion") or "").split()
+        )
+        marca = " ".join(
+            str(producto.get("marca") or "").split()
+        )
+        parte = " ".join(
+            str(producto.get("numero_parte") or "").split()
+        )
+        cantidad = str(producto.get("cantidad"))
+
+        elementos = [descripcion]
+
+        if marca:
+            elementos.append("Marca: " + marca)
+
+        if parte:
+            elementos.append("Nro. parte: " + parte)
+
+        elementos.append("Cantidad: " + cantidad)
+
+        lineas_notas.append(
+            escape(" | ".join(elementos))
+        )
+
     cabecera = {
         "Nombre_de_Trato": str(deal.get("Deal_Name") or ""),
-        "Fuente_de_Posible_cliente": str(deal.get("Lead_Source") or ""),
-        "Portal": str(deal.get("Type") or ""),
+        "Fuente_de_Posible_cliente": "Llamada entrante",
+        "Portal": "Llamada telef\u00f3nica",
         "Fase": str(deal.get("Stage") or ""),
         "ID_Deals_CRM": str(deal["id"]),
         "CRM_Negocios": str(deal["id"]),
@@ -414,7 +443,7 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         "fecha_limite_oferta": fecha.strftime("%d-%b-%Y %H:%M:%S"),
         "Fecha_Limite_Oferta_Fecha1": fecha.strftime("%d-%b-%Y"),
         "Lugar_de_entrega": "Santiago",
-        "Notas": str(deal.get("Description") or ""),
+        "Notas": "<br>".join(lineas_notas),
         "Licitacion_Trabajada": "NO",
         "Licitacion_Presentada": "NO",
         "Importe": 1,
@@ -426,7 +455,7 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
     if (
         isinstance(owner, dict)
         and owner.get("name")
-        and owner["name"].strip().casefold() != "ederth donoso"
+        and owner["name"] in ('Carolina Salazar', 'Agente IA', 'Joaquin Gonzalez', 'Maria Rengifo', 'Vivian Calero', 'Luis Hurtado', 'Patricio Cifuentes', 'Juan Puerta')
     ):
         cabecera["Propietario_de_negocio"] = owner["name"]
     cabecera["Probabilidad"] = int(probabilidad)

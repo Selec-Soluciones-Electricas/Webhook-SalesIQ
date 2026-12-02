@@ -710,12 +710,22 @@ def sincronizar_licitacion_sofia(
         resultado_vinculo["estado"] = "vinculado_pendiente_productos"
         resultado_vinculo["motivo"] = "cantidad_subformulario_no_visible"
 
+    def _finalizar_vinculo():
+        # Solo licitaciones dadas de alta en esta ejecucion.
+        if existente["estado"] == "ausente":
+            from services.sofia.audio_registros import guardar_creator
+            guardar_creator(
+                call_id, creator_id, fila,
+                creator_token, creator_post,
+            )
+        return resultado_vinculo
+
     enlace = _enlace_creator(creator_id)
     actual = deal.get("Zoho_One_Negocio")
     if actual:
         if _id_enlace(actual) != creator_id:
             return _estado("enlace_crm_diferente")
-        return resultado_vinculo
+        return _finalizar_vinculo()
 
     # Puede haber sido actualizado por un flujo de Creator desde la lectura anterior.
     lectura = _crm_registro(crm_get, crm_token, "Deals", deal_id, "id,Zoho_One_Negocio")
@@ -725,7 +735,7 @@ def sincronizar_licitacion_sofia(
     if actual:
         if _id_enlace(actual) != creator_id:
             return _estado("enlace_crm_diferente")
-        return resultado_vinculo
+        return _finalizar_vinculo()
 
     try:
         respuesta = crm_put(
@@ -747,4 +757,4 @@ def sincronizar_licitacion_sofia(
     lectura = _crm_registro(crm_get, crm_token, "Deals", deal_id, "id,Zoho_One_Negocio")
     if lectura is None or str(lectura.get("Zoho_One_Negocio") or "").strip() != enlace:
         return _estado("enlace_crm_no_confirmado", "resultado_incierto")
-    return resultado_vinculo
+    return _finalizar_vinculo()

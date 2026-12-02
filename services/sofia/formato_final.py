@@ -116,33 +116,161 @@ def parrafo_lineas(lineas):
     ) + "</p>"
 
 
-def correo_cotizacion(borrador, encuesta, crm, creator, retell):
+def tabla_html(encabezados, filas):
+    estilo = (
+        "border:1px solid #dce3eb;"
+        "padding:10px;text-align:left;"
+        "vertical-align:top;"
+        "overflow-wrap:anywhere;"
+    )
+
+    partes = [
+        '<table width="100%" cellpadding="0" cellspacing="0" '
+        'style="border-collapse:collapse;font-size:13px;">',
+        "<tr>",
+    ]
+
+    for encabezado in encabezados:
+        partes.append(
+            '<th style="' + estilo
+            + 'background:#e8eef5;color:#24394d;">'
+            + escape(str(encabezado)) + "</th>"
+        )
+
+    partes.append("</tr>")
+
+    for i, fila in enumerate(filas):
+        fondo = "#ffffff" if i % 2 == 0 else "#f6f8fa"
+        partes.append("<tr>")
+
+        for valor in fila:
+            partes.append(
+                '<td style="' + estilo
+                + "background:" + fondo + ';">'
+                + escape(str(valor)).replace("\n", "<br>")
+                + "</td>"
+            )
+
+        partes.append("</tr>")
+
+    partes.append("</table>")
+    return "".join(partes)
+
+
+def _seccion(titulo, encabezados, filas):
+    if not filas:
+        return ""
+
+    return (
+        '<h3 style="font-size:15px;color:#24394d;'
+        'margin:22px 0 9px;">'
+        + escape(titulo)
+        + "</h3>"
+        + tabla_html(encabezados, filas)
+    )
+
+
+def _pares(lineas):
+    filas = []
+
+    for linea in lineas:
+        clave, separador, valor = linea.partition(":")
+        if separador:
+            if valor.strip():
+                filas.append((clave.strip(), valor.strip()))
+        elif linea.strip():
+            filas.append(("Detalle", linea.strip()))
+
+    return filas
+
+
+def _correo_base(titulo, bloques, enlaces):
+    accesos = []
+
+    for url, etiqueta in enlaces:
+        if url:
+            accesos.append(
+                '<p style="margin:8px 0;">'
+                + enlace(url, etiqueta) + "</p>"
+            )
+
+    return (
+        '<div style="font-family:Arial,sans-serif;color:#263442;'
+        'max-width:760px;margin:auto;font-size:14px;">'
+        '<div style="background:#24394d;color:#ffffff;'
+        'padding:20px;">'
+        '<div style="font-size:12px;letter-spacing:1px;">'
+        "SELEC | ASISTENTE SOF\u00cdA</div>"
+        '<h2 style="font-size:21px;margin:10px 0 0;">'
+        + escape(titulo)
+        + "</h2></div>"
+        '<div style="padding:20px;border:1px solid #dce3eb;">'
+        + "".join(bloques)
+        + '<h3 style="color:#24394d;margin-top:22px;">'
+        "Accesos directos</h3>"
+        + "".join(accesos)
+        + '<p style="font-size:12px;color:#697887;'
+        'border-top:1px solid #dce3eb;padding-top:14px;">'
+        "Notificaci\u00f3n autom\u00e1tica de Sof\u00eda - SELEC."
+        "</p></div></div>"
+    )
+
+
+def correo_cotizacion(
+    borrador, encuesta, crm, creator, retell, titulo=None
+):
+    cliente = _pares(lineas_cliente(borrador))
+
+    productos = [
+        (
+            texto(p.get("descripcion")),
+            texto(p.get("marca")) or "\u2014",
+            texto(p.get("numero_parte")) or "\u2014",
+            texto(p.get("cantidad")),
+        )
+        for p in borrador.get("productos") or []
+    ]
+
+    gestion = [
+        ("Responsable", "Patricio Cifuentes"),
+        ("Propietario", "Luis Hurtado"),
+        ("Plazo", "24 horas desde la creaci\u00f3n"),
+    ]
+
     bloques = [
-        "<p>Nueva solicitud de cotizaci\u00f3n telef\u00f3nica.</p>",
-        "<b>Datos del cliente</b>",
-        parrafo_lineas(lineas_cliente(borrador)),
-        "<b>Productos solicitados</b>",
-        parrafo_lineas(lineas_productos(borrador)),
-        "<p><b>Responsable:</b> Patricio Cifuentes<br>"
-        "<b>Plazo:</b> 24 horas desde la creaci\u00f3n.</p>",
+        _seccion(
+            "Datos del cliente",
+            ("Campo", "Informaci\u00f3n"), cliente,
+        ),
+        _seccion(
+            "Productos solicitados",
+            ("Producto", "Marca", "Nro. parte", "Cantidad"),
+            productos,
+        ),
+        _seccion(
+            "Informaci\u00f3n de gesti\u00f3n",
+            ("Campo", "Detalle"), gestion,
+        ),
     ]
 
     if encuesta:
         bloques.append(
-            parrafo_lineas(encuesta.splitlines())
+            _seccion(
+                "Encuesta de satisfacci\u00f3n",
+                ("Campo", "Respuesta"),
+                _pares(encuesta.splitlines()),
+            )
         )
 
-    enlaces = [enlace(crm, "Abrir CRM")]
-
-    if creator:
-        enlaces.append(enlace(creator, "Abrir Creator"))
-
-    enlaces.append(enlace(retell, "Abrir llamada"))
-
-    bloques.append("<p>" + " | ".join(enlaces) + "</p>")
-    bloques.append("<p>Sof\u00eda - SELEC</p>")
-
-    return "".join(bloques)
+    return _correo_base(
+        titulo or "Nueva cotizaci\u00f3n telef\u00f3nica",
+        bloques,
+        [
+            (crm, "Abrir Negocio en Zoho CRM"),
+            (creator, "Abrir licitaci\u00f3n en Creator"),
+            (retell, "Consultar llamada en Retell"),
+        ],
+    )
 
 
 def limpiar_caso(descripcion):
@@ -207,15 +335,106 @@ def limpiar_caso(descripcion):
     return resultado
 
 
-def correo_caso(descripcion, crm, retell):
-    return (
-        "<p>Nueva solicitud que requiere gesti\u00f3n.</p>"
-        + parrafo_lineas(limpiar_caso(descripcion))
-        + "<p>"
-        + enlace(crm, "Abrir Caso CRM")
-        + " | "
-        + enlace(retell, "Abrir llamada")
-        + "</p><p>Sof\u00eda - SELEC</p>"
+def correo_caso(
+    descripcion, crm, retell, tipo=None, titulo=None
+):
+    aliases = {
+        "nombre_cliente": "Nombre",
+        "rut_cliente": "RUT",
+        "email_cliente": "Correo",
+        "telefono_cliente": "Tel\u00e9fono",
+        "direccion_entrega": "Direcci\u00f3n de entrega",
+        "numero_factura": "Nro. de factura",
+        "numero_oc": "Nro. de orden de compra",
+        "descripcion_problema": "Descripci\u00f3n del problema",
+        "productos_solicitados": "Productos solicitados",
+        "nombre cliente": "Nombre",
+        "telefono": "Tel\u00e9fono",
+        "email": "Correo",
+        "direccion": "Direcci\u00f3n",
+        "direccion de entrega": "Direcci\u00f3n de entrega",
+        "prioridad": "Prioridad",
+        "resumen": "Resumen",
+        "motivo de nota baja": "Motivo de calificaci\u00f3n baja",
+    }
+
+    cliente = []
+    solicitud = []
+    encuesta = []
+    gestion = []
+
+    responsable = {
+        "postventa": "Deivys Almario",
+        "consulta": "Patricio Cifuentes",
+        "cotizacion_incompleta": "Patricio Cifuentes",
+    }.get(tipo)
+
+    if responsable:
+        gestion.append(("Responsable", responsable))
+
+    for campo, valor in _pares(limpiar_caso(descripcion)):
+        clave = normalizar(campo)
+
+        etiqueta = aliases.get(
+            clave, campo.replace("_", " ").capitalize()
+        )
+
+        if clave == "datos pendientes":
+            valor = ", ".join(
+                aliases.get(
+                    normalizar(x.strip()),
+                    x.strip().replace("_", " "),
+                )
+                for x in valor.split(",")
+            )
+
+        if clave.startswith((
+            "nombre", "empresa", "rut", "correo",
+            "email", "telefono", "direccion", "contacto",
+        )):
+            cliente.append((etiqueta, valor))
+
+        elif clave.startswith((
+            "encuesta", "calificacion", "evaluacion",
+            "motivo de nota", "comentario", "satisfaccion",
+        )):
+            encuesta.append((etiqueta, valor))
+
+        elif clave.startswith((
+            "prioridad", "resultado", "plazo", "responsable",
+        )):
+            if (etiqueta, valor) not in gestion:
+                gestion.append((etiqueta, valor))
+
+        else:
+            solicitud.append((etiqueta, valor))
+
+    bloques = [
+        _seccion(
+            "Datos del cliente",
+            ("Campo", "Informaci\u00f3n"), cliente,
+        ),
+        _seccion(
+            "Detalle de la solicitud",
+            ("Campo", "Detalle"), solicitud,
+        ),
+        _seccion(
+            "Informaci\u00f3n de gesti\u00f3n",
+            ("Campo", "Detalle"), gestion,
+        ),
+        _seccion(
+            "Encuesta de satisfacci\u00f3n",
+            ("Campo", "Respuesta"), encuesta,
+        ),
+    ]
+
+    return _correo_base(
+        titulo or "Nueva solicitud telef\u00f3nica",
+        bloques,
+        [
+            (crm, "Abrir Caso en Zoho CRM"),
+            (retell, "Consultar llamada en Retell"),
+        ],
     )
 
 

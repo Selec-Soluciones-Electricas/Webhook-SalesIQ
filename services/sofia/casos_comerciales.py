@@ -407,6 +407,11 @@ def registrar_caso_comercial(clasificacion, *, autorizar=False, conexion=None,
         propietario = caso.get("Owner")
         if not isinstance(propietario, dict) or str(propietario.get("id") or "") != responsable:
             return _bloqueado("responsable_caso_no_verificado", "resultado_incierto")
+        from services.sofia.audio_registros import guardar_caso
+        guardar_caso(
+            call_id, ident, token, c["http_get"], enviar
+        )
+
         return {"estado": "creado", "case_id": ident, "prueba": cfg["prueba"],
                 **({"clave_caso": clave_caso} if clave_caso != call_id else {})}
     except Exception as exc:

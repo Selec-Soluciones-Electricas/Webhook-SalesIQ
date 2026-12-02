@@ -125,7 +125,7 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
         from services.sofia import formato_final
         if formato_final.activo():
             contenido = formato_final.correo_caso(
-                descripcion, url_caso, retell
+                descripcion, url_caso, retell, tipo=tipo, titulo=asunto_mail
             )
 
         payload = {"data": [{"from": {"email": from_email, "user_name": "Sofía - SELEC"},
@@ -133,8 +133,6 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
                    **({"cc": destinos[1:]} if not prueba else {}),
                    "subject": ("[PRUEBA SOFIA] " if prueba else "[SOFIA] ") + asunto_mail,
                    "content": contenido, "mail_format": "html"}]}
-        from services.sofia.audio_correo import adjuntar_audio
-        adjuntar_audio(payload, call_id, token)
         enviar = http_post if http_post is not None else requests.post
         envio = enviar(BASE + "/Cases/" + caso_id + "/actions/send_mail",
             headers={**h, "Content-Type": "application/json"}, json=payload,

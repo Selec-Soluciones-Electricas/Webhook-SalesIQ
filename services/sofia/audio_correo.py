@@ -13,7 +13,7 @@ CALL_ID = re.compile(r"call_[A-Za-z0-9_-]{1,123}\Z")
 HOST = re.compile(r"retellai\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com\Z")
 
 
-def _audio(call_id):
+def _audio(call_id, max_bytes=MAX_BYTES, max_segundos=10):
     key = os.getenv("RETELL_API_KEY", "").strip()
     agente = os.getenv("RETELL_SOFIA_AGENT_ID", "").strip()
     if not key or not agente or not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
@@ -22,6 +22,9 @@ def _audio(call_id):
                       headers={"Authorization": "Bearer " + key},
                       timeout=(3, 5), allow_redirects=False) as r:
         if r.status_code != 200:
+            logging.getLogger(__name__).warning(
+                "[SOFIA AUDIO] Retell HTTP=%s", r.status_code
+            )
             return None
         llamada = r.json()
     if (not isinstance(llamada, dict) or llamada.get("call_id") != call_id
@@ -31,6 +34,9 @@ def _audio(call_id):
     # Priorizar la versión sin datos sensibles si Retell la ofrece.
     url = llamada.get("scrubbed_recording_url") or llamada.get("recording_url")
     if not isinstance(url, str):
+        logging.getLogger(__name__).warning(
+            "[SOFIA AUDIO] grabacion no disponible"
+        )
         return None
     u = urlsplit(url)
     if (u.scheme != "https" or not HOST.fullmatch(u.hostname or "")
@@ -41,9 +47,12 @@ def _audio(call_id):
     # No enviar el token de Retell al almacenamiento ni seguir redirecciones.
     with requests.get(url, stream=True, timeout=(3, 5), allow_redirects=False) as r:
         if r.status_code != 200:
+            logging.getLogger(__name__).warning(
+                "[SOFIA AUDIO] descarga HTTP=%s", r.status_code
+            )
             return None
         longitud = r.headers.get("Content-Length")
-        if longitud is not None and (not longitud.isdecimal() or int(longitud) > MAX_BYTES):
+        if longitud is not None and (not longitud.isdecimal() or int(longitud) > max_bytes):
             logging.getLogger(__name__).warning(
                 "[SOFIA AUDIO] omitido: tamano no admitido bytes=%s",
                 longitud if longitud.isdecimal() else "desconocido",
@@ -51,7 +60,7 @@ def _audio(call_id):
             return None
         buffer = bytearray()
         for fragmento in r.iter_content(chunk_size=16384):
-            if time.monotonic() - inicio > 10 or len(buffer) + len(fragmento) > MAX_BYTES:
+            if time.monotonic() - inicio > max_segundos or len(buffer) + len(fragmento) > max_bytes:
                 return None
             buffer.extend(fragmento)
         if longitud is not None and len(buffer) != int(longitud):

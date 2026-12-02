@@ -130,9 +130,12 @@ def tabla_html(encabezados, filas):
         "<tr>",
     ]
 
-    for encabezado in encabezados:
+    for j, encabezado in enumerate(encabezados):
+        ancho = ""
+        if len(encabezados) == 2:
+            ancho = ' width="30%"' if j == 0 else ' width="70%"'
         partes.append(
-            '<th style="' + estilo
+            '<th' + ancho + ' style="' + estilo
             + 'background:#e8eef5;color:#24394d;">'
             + escape(str(encabezado)) + "</th>"
         )
@@ -143,9 +146,12 @@ def tabla_html(encabezados, filas):
         fondo = "#ffffff" if i % 2 == 0 else "#f6f8fa"
         partes.append("<tr>")
 
-        for valor in fila:
+        for j, valor in enumerate(fila):
+            ancho = ""
+            if len(encabezados) == 2:
+                ancho = ' width="30%"' if j == 0 else ' width="70%"'
             partes.append(
-                '<td style="' + estilo
+                '<td' + ancho + ' style="' + estilo
                 + "background:" + fondo + ';">'
                 + escape(str(valor)).replace("\n", "<br>")
                 + "</td>"

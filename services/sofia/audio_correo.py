@@ -10,7 +10,7 @@ import requests
 MAX_BYTES = 999_000
 BASE = "https://www.zohoapis.com/crm/v8"
 CALL_ID = re.compile(r"call_[A-Za-z0-9_-]{1,123}\Z")
-HOST = re.compile(r"retellai\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com\Z")
+HOST = re.compile(r"(?:retellai\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com|dxc03zgurdly9\.cloudfront\.net)\Z")
 
 
 def _audio(call_id, max_bytes=MAX_BYTES, max_segundos=10):
@@ -42,6 +42,9 @@ def _audio(call_id, max_bytes=MAX_BYTES, max_segundos=10):
     if (u.scheme != "https" or not HOST.fullmatch(u.hostname or "")
             or u.username or u.password or u.port not in (None, 443)
             or not u.path.lower().endswith(".wav")):
+        logging.getLogger(__name__).warning(
+            "[SOFIA AUDIO] URL rechazada por validacion de seguridad"
+        )
         return None
     inicio = time.monotonic()
     # No enviar el token de Retell al almacenamiento ni seguir redirecciones.

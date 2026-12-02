@@ -458,6 +458,17 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         and owner["name"] in ('Carolina Salazar', 'Agente IA', 'Joaquin Gonzalez', 'Maria Rengifo', 'Vivian Calero', 'Luis Hurtado', 'Patricio Cifuentes', 'Juan Puerta')
     ):
         cabecera["Propietario_de_negocio"] = owner["name"]
+    from services.sofia import formato_final
+    if formato_final.activo():
+        if not isinstance(owner, dict):
+            return None
+        if str(owner.get("id") or "") != formato_final.LUIS_ID:
+            return None
+        cabecera["Propietario_de_negocio"] = formato_final.LUIS_NOMBRE
+        cabecera["Notas"] = formato_final.notas_creator(
+            borrador, deal.get("Description")
+        )
+
     cabecera["Probabilidad"] = int(probabilidad)
     return cabecera
 

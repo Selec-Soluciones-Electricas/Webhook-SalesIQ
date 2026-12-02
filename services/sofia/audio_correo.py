@@ -44,6 +44,10 @@ def _audio(call_id):
             return None
         longitud = r.headers.get("Content-Length")
         if longitud is not None and (not longitud.isdecimal() or int(longitud) > MAX_BYTES):
+            logging.getLogger(__name__).warning(
+                "[SOFIA AUDIO] omitido: tamano no admitido bytes=%s",
+                longitud if longitud.isdecimal() else "desconocido",
+            )
             return None
         buffer = bytearray()
         for fragmento in r.iter_content(chunk_size=16384):
@@ -63,7 +67,7 @@ def adjuntar_audio(payload, call_id, crm_token):
     try:
         audio = _audio(call_id)
         if audio is None:
-            logging.getLogger(__name__).info("[SOFIA AUDIO] omitido: no disponible o excede limite")
+            logging.getLogger(__name__).warning("[SOFIA AUDIO] omitido: no disponible o excede limite")
             return
         with requests.post(BASE + "/files", headers={"Authorization": "Zoho-oauthtoken " + crm_token},
                            files={"file": ("Sofia-" + call_id + ".wav", audio, "audio/wav")},
@@ -80,6 +84,9 @@ def adjuntar_audio(payload, call_id, crm_token):
         if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", ident):
             return
         payload["data"][0]["attachments"] = [{"id": ident}]
+        logging.getLogger(__name__).warning(
+            "[SOFIA AUDIO] adjunto preparado bytes=%s", len(audio)
+        )
     except Exception:
         # No registrar URLs firmadas, credenciales ni contenido de audio.
         logging.getLogger(__name__).warning("[SOFIA AUDIO] omitido por error de descarga o carga")

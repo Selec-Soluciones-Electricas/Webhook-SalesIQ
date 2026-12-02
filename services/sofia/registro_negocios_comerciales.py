@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
-from services.sofia import numeracion_nombres
+from services.sofia import numeracion_nombres, formato_final
 
 from services.sofia.cotizaciones_sandbox import (
     preparar_borrador_cotizacion_sandbox,
@@ -131,7 +131,19 @@ def _con_creator(resultado, borrador, call_id, token, conexion):
     if resultado.get("estado") not in ("creado", "ya_registrado"):
         return resultado
 
+    from services.sofia import formato_final
     lista = os.getenv("SOFIA_PROD_COMMERCIAL_CREATOR_CALL_IDS")
+
+    if lista is None and formato_final.activo():
+        motivo = formato_final.motivo_creator_automatico(
+            borrador.get("start_timestamp")
+        )
+        if motivo:
+            return dict(
+                resultado,
+                creator_estado="omitido",
+                creator_motivo=motivo,
+            )
     if lista is not None:
         permitidos = {v.strip() for v in lista.split(",")}
 
@@ -174,7 +186,9 @@ def _con_creator(resultado, borrador, call_id, token, conexion):
     respuesta["creator_estado"] = sincronizacion.get("estado", "bloqueado")
     if sincronizacion.get("motivo"):
         respuesta["creator_motivo"] = sincronizacion["motivo"]
-    if sincronizacion.get("estado") == "sincronizado":
+    if sincronizacion.get("estado") in (
+        "sincronizado", "vinculado_pendiente_productos"
+    ):
         respuesta["creator_id"] = sincronizacion["creator_id"]
     return respuesta
 
@@ -213,6 +227,7 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
     )
     if borrador.get("estado") != "borrador_preparado" or borrador.get("call_id") != call_id:
         return _bloqueado("datos_por_revisar")
+    borrador = dict(borrador, start_timestamp=timestamp)
 
     # Parametros de Negocios telefonicos: no usar un responsable por defecto.
     # Se valida antes de crear Cuentas o Contactos para evitar registros huerfanos.
@@ -266,6 +281,8 @@ def registrar_negocio_comercial(llamada, *, autorizar=False, conexion=None, http
         return _bloqueado("vinculos_invalidos")
     negocio["Closing_Date"] = (date.today() + timedelta(days=cfg["dias"])).isoformat()
     negocio["Asignado_a"] = {"id": patricio_id}
+    if formato_final.activo():
+        negocio["Owner"] = {"id": formato_final.LUIS_ID}
     # Fecha limite exacta, independiente de Closing_Date (campo solo fecha).
     negocio["Fecha_hora_1"] = (
         datetime.now(timezone.utc) + timedelta(hours=24)

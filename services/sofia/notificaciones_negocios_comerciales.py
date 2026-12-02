@@ -135,6 +135,40 @@ def notificar_negocio_comercial_creado(decision, llamada, *, conexion=None, http
             + escape(descripcion[:15000]) + "</pre>"
             "<p>Mensaje automático del sistema Sofía — SELEC.</p>"
         )
+        from services.sofia import formato_final
+        if formato_final.activo():
+            from services.sofia.cotizaciones_sandbox import (
+                preparar_borrador_cotizacion_sandbox,
+            )
+            from services.sofia.encuesta_llamada import (
+                extraer_encuesta_llamada, descripcion_encuesta,
+            )
+            borrador = preparar_borrador_cotizacion_sandbox(
+                llamada,
+                permitir_rut_ficticio=_activo(
+                    "SOFIA_PROD_COMMERCIAL_RUT_SIN_DV_ENABLED"
+                ),
+            )
+            if borrador.get("estado") != "borrador_preparado":
+                return _bloquear("borrador_correo_no_verificable")
+            encuesta = extraer_encuesta_llamada(llamada)
+            texto_encuesta = (
+                descripcion_encuesta(encuesta)
+                if encuesta.get("estado") != "sin_respuesta"
+                else ""
+            )
+            creator_url = None
+            creator_id = str(decision.get("creator_id") or "")
+            if re.fullmatch(r"[0-9]{10,25}", creator_id):
+                from services.sofia.sincronizacion_creator_produccion import (
+                    _enlace_creator,
+                )
+                creator_url = _enlace_creator(creator_id)
+            contenido = formato_final.correo_cotizacion(
+                borrador, texto_encuesta,
+                enlace_crm, creator_url, enlace_retell,
+            )
+
         payload = {"data": [{
             "from": {"email": remitente, "user_name": "Sofía - SELEC"},
             "to": destinatarios[:1], "subject": asunto,

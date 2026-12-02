@@ -122,6 +122,12 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
             '<pre style="font-family:Arial,sans-serif;white-space:pre-wrap">' + escape(descripcion[:15000]) + "</pre>"
             "<p>Mensaje automático del sistema Sofía — SELEC.</p>"
         )
+        from services.sofia import formato_final
+        if formato_final.activo():
+            contenido = formato_final.correo_caso(
+                descripcion, url_caso, retell
+            )
+
         payload = {"data": [{"from": {"email": from_email, "user_name": "Sofía - SELEC"},
                    "to": destinos[:1],
                    **({"cc": destinos[1:]} if not prueba else {}),

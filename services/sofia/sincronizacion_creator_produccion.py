@@ -423,7 +423,11 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
     if isinstance(asignado, dict) and asignado.get("name"):
         cabecera["Asignado_a"] = asignado["name"]
         cabecera["Apoyado_por"] = asignado["name"]
-    if isinstance(owner, dict) and owner.get("name"):
+    if (
+        isinstance(owner, dict)
+        and owner.get("name")
+        and owner["name"].strip().casefold() != "ederth donoso"
+    ):
         cabecera["Propietario_de_negocio"] = owner["name"]
     cabecera["Probabilidad"] = int(probabilidad)
     return cabecera

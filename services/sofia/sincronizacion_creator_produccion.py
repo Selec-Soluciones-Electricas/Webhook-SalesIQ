@@ -484,6 +484,87 @@ def _verificar_productos(fila, productos):
     return True
 
 
+def _verificar_analisis_creator(fila, productos, get, token):
+    rows = fila.get("Listado_de_productos")
+    esperados = _filas_productos(productos)
+
+    if not isinstance(rows, list) or not esperados:
+        return False
+
+    if len(rows) != len(esperados):
+        return False
+
+    vistos = set()
+    analisis_vistos = set()
+
+    for row, esperado in zip(rows, esperados):
+        if not isinstance(row, dict):
+            return False
+
+        # No ocultar discrepancias en campos que si devuelve el reporte.
+        if any(c in row for c in ("Descripcion", "Marca", "Cantidadsub")):
+            return False
+
+        fila_id = _id(row.get("ID"))
+
+        if not fila_id or fila_id in vistos:
+            return False
+
+        vistos.add(fila_id)
+
+        enlace = row.get("Enlace_Clic_Producto")
+
+        if not isinstance(enlace, str):
+            return False
+
+        patron = (
+            re.escape(LINK_BASE)
+            + r"#Form:Analisis_de_Productos"
+            + r"\\?recLinkID=([0-9]{10,25})"
+            + r"&viewLinkName=Cotizaciones_Report"
+        )
+
+        coincidencias = re.findall(patron, enlace)
+
+        if len(coincidencias) != 1:
+            return False
+
+        ident = coincidencias[0]
+
+        if ident in analisis_vistos:
+            return False
+
+        analisis_vistos.add(ident)
+
+        analisis = _creator_registro(
+            get, token, "Cotizaciones_Report", ident
+        )
+
+        if not analisis:
+            return False
+
+        padre = analisis.get("Asignar_numero_de_licitacion") or {}
+        producto = analisis.get("Productos") or {}
+
+        if not isinstance(padre, dict) or not isinstance(producto, dict):
+            return False
+
+        if str(padre.get("ID")) != str(fila.get("ID")):
+            return False
+
+        if str(analisis.get("ID_Fila_Listado_Producto_Seleccionada")) != fila_id:
+            return False
+
+        if str(producto.get("ID")) != PRODUCTO_GENERICO_ID:
+            return False
+
+        for campo in ("Descripcion", "Marca"):
+            if str(analisis.get(campo) or "").strip() != esperado[campo]:
+                return False
+
+    return True
+
+
 def _id_enlace(enlace):
     if not isinstance(enlace, str):
         return None
@@ -597,15 +678,33 @@ def sincronizar_licitacion_sofia(
     fila = _creator_registro(creator_get, creator_token, "Licitaci_n_Report", creator_id)
     if fila is None or str(fila.get("ID_Deals_CRM") or "") != deal_id:
         return _estado("licitacion_no_verificable", "resultado_incierto")
-    if not _verificar_productos(fila, borrador.get("productos")):
-        return _estado("productos_creator_no_verificables")
+    productos_verificados = _verificar_productos(
+        fila, borrador.get("productos")
+    )
+
+    if not productos_verificados:
+        if not _verificar_analisis_creator(
+            fila, borrador.get("productos"),
+            creator_get, creator_token,
+        ):
+            return _estado("productos_creator_no_verificables")
+
+    resultado_vinculo = {
+        "estado": "sincronizado",
+        "creator_id": creator_id,
+        "deal_id": deal_id,
+    }
+
+    if not productos_verificados:
+        resultado_vinculo["estado"] = "vinculado_pendiente_productos"
+        resultado_vinculo["motivo"] = "cantidad_subformulario_no_visible"
 
     enlace = _enlace_creator(creator_id)
     actual = deal.get("Zoho_One_Negocio")
     if actual:
         if _id_enlace(actual) != creator_id:
             return _estado("enlace_crm_diferente")
-        return {"estado": "sincronizado", "creator_id": creator_id, "deal_id": deal_id}
+        return resultado_vinculo
 
     # Puede haber sido actualizado por un flujo de Creator desde la lectura anterior.
     lectura = _crm_registro(crm_get, crm_token, "Deals", deal_id, "id,Zoho_One_Negocio")
@@ -615,7 +714,7 @@ def sincronizar_licitacion_sofia(
     if actual:
         if _id_enlace(actual) != creator_id:
             return _estado("enlace_crm_diferente")
-        return {"estado": "sincronizado", "creator_id": creator_id, "deal_id": deal_id}
+        return resultado_vinculo
 
     try:
         respuesta = crm_put(
@@ -637,4 +736,4 @@ def sincronizar_licitacion_sofia(
     lectura = _crm_registro(crm_get, crm_token, "Deals", deal_id, "id,Zoho_One_Negocio")
     if lectura is None or str(lectura.get("Zoho_One_Negocio") or "").strip() != enlace:
         return _estado("enlace_crm_no_confirmado", "resultado_incierto")
-    return {"estado": "sincronizado", "creator_id": creator_id, "deal_id": deal_id}
+    return resultado_vinculo

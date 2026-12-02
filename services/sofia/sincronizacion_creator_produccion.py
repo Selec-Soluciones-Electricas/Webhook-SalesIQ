@@ -520,7 +520,7 @@ def _verificar_analisis_creator(fila, productos, get, token):
         patron = (
             re.escape(LINK_BASE)
             + r"#Form:Analisis_de_Productos"
-            + r"\\?recLinkID=([0-9]{10,25})"
+            + re.escape("?recLinkID=") + r"([0-9]{10,25})"
             + r"&viewLinkName=Cotizaciones_Report"
         )
 

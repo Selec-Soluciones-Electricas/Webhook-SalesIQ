@@ -197,6 +197,24 @@ def _crear_creator(post, creator_token, formulario, datos):
 
     import logging
     codigo_zoho = cuerpo.get("code") if isinstance(cuerpo, dict) else None
+
+    if (
+        formulario == "Licitaci_n"
+        and codigo_zoho != 3000
+        and isinstance(cuerpo, dict)
+        and os.getenv("SOFIA_PROD_COMMERCIAL_CREATOR_CALL_IDS")
+        and datos.get("Nombre_de_Trato", "").startswith(("1000 - ", "1001 - "))
+    ):
+        detalle = {
+            k: cuerpo[k]
+            for k in ("code", "message", "error", "description", "details", "result")
+            if k in cuerpo
+        }
+
+        logging.getLogger(__name__).warning(
+            "[SOFIA CREATOR ERROR EXACTO] %s",
+            repr(detalle)[:6000],
+        )
     resultados = cuerpo.get("result") if isinstance(cuerpo, dict) else None
 
     codigos = [

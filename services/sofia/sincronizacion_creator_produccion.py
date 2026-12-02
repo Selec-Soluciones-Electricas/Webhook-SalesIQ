@@ -194,7 +194,30 @@ def _crear_creator(post, creator_token, formulario, datos):
     except Exception:
         return _estado("alta_creator_incierta", "resultado_incierto")
     cuerpo = _json(resp)
+
+    import logging
+    codigo_zoho = cuerpo.get("code") if isinstance(cuerpo, dict) else None
+    resultados = cuerpo.get("result") if isinstance(cuerpo, dict) else None
+
+    codigos = [
+        fila.get("code")
+        for fila in resultados
+        if isinstance(fila, dict)
+    ] if isinstance(resultados, list) else []
+
+    logging.getLogger(__name__).warning(
+        "[SOFIA CREATOR ALTA] formulario=%s HTTP=%s codigo=%s resultados=%s",
+        formulario, resp.status_code, codigo_zoho, codigos,
+    )
+
     if resp.status_code in (200, 201) and isinstance(cuerpo, dict) and cuerpo.get("code") == 3000:
+
+        directo = cuerpo.get("data")
+        if isinstance(directo, dict) and not cuerpo.get("result"):
+            ident = _id(directo.get("ID"))
+            if ident:
+                return {"estado": "creado", "id": ident}
+
         resultados = cuerpo.get("result")
         if isinstance(resultados, list) and len(resultados) == 1:
             fila = resultados[0]
@@ -264,6 +287,15 @@ def _cliente_creator(crm_get, creator_get, creator_post, crm_token, creator_toke
     if campos["Cliente_SELEC"] not in ("SI", "NO"):
         return _estado("cliente_creator_selec_invalido")
     alta = _crear_creator(creator_post, creator_token, "Clientes", campos)
+    if alta["estado"] == "resultado_incierto":
+        recuperado = _buscar_creator(
+            creator_get, creator_token,
+            "Clientes_Report", "ID_REGISTRO_CLIENTES", account_id,
+        )
+        if recuperado["estado"] != "encontrado":
+            return alta
+        alta = {"estado": "creado", "id": recuperado["id"]}
+
     if alta["estado"] != "creado":
         return alta
     fila = _creator_registro(creator_get, creator_token, "Clientes_Report", alta["id"])
@@ -498,6 +530,15 @@ def sincronizar_licitacion_sofia(
         if segunda["estado"] != "ausente":
             return _estado("licitacion_cambio_concurrente")
         alta = _crear_creator(creator_post, creator_token, "Licitaci_n", datos)
+        if alta["estado"] == "resultado_incierto":
+            recuperado = _buscar_creator(
+                creator_get, creator_token,
+                "Licitaci_n_Report", "ID_Deals_CRM", deal_id,
+            )
+            if recuperado["estado"] != "encontrado":
+                return alta
+            alta = {"estado": "creado", "id": recuperado["id"]}
+
         if alta["estado"] != "creado":
             return alta
         creator_id = alta["id"]

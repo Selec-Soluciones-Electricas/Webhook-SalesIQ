@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from services.sofia.destinatarios_prueba import cc_prueba_luis
+
 from services.sofia import numeracion_nombres
 
 from services.sofia.crm_produccion import obtener_conexion_produccion
@@ -172,7 +174,7 @@ def notificar_negocio_comercial_creado(decision, llamada, *, conexion=None, http
         payload = {"data": [{
             "from": {"email": remitente, "user_name": "Sofía - SELEC"},
             "to": destinatarios[:1], "subject": asunto,
-            **({"cc": destinatarios[1:]} if not prueba else {}),
+            **({"cc": destinatarios[1:]} if not prueba else cc_prueba_luis()),
             "content": contenido, "mail_format": "html",
         }]}
         enviar = http_post if http_post is not None else requests.post

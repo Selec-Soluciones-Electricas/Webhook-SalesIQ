@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from services.sofia.destinatarios_prueba import cc_prueba_luis
+
 from services.sofia import numeracion_nombres
 
 from services.sofia.crm_produccion import obtener_conexion_produccion
@@ -130,7 +132,7 @@ def notificar_caso_comercial_creado(decision, clasificacion, *, conexion=None, h
 
         payload = {"data": [{"from": {"email": from_email, "user_name": "Sofía - SELEC"},
                    "to": destinos[:1],
-                   **({"cc": destinos[1:]} if not prueba else {}),
+                   **({"cc": destinos[1:]} if not prueba else cc_prueba_luis()),
                    "subject": ("[PRUEBA SOFIA] " if prueba else "[SOFIA] ") + asunto_mail,
                    "content": contenido, "mail_format": "html"}]}
         enviar = http_post if http_post is not None else requests.post

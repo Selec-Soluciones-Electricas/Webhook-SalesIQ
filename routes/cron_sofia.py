@@ -769,6 +769,16 @@ def register_sofia_cron_routes(app):
         except Exception:
             current_app.logger.exception("[SOFIA CASOS COMERCIALES] Excepcion sin reintentos")
 
+        # Analytics independiente: no altera los flujos comerciales.
+        try:
+            from services.sofia.sincronizacion_analytics import procesar_cron_analytics
+            procesar_cron_analytics()
+        except Exception as exc:
+            current_app.logger.warning(
+                "[SOFIA ANALYTICS] Fallo aislado tipo=%s",
+                type(exc).__name__,
+            )
+
         # 5. Cotizaciones Sandbox independientes de Casos.
         # El procesador antiguo permanece SIEMPRE en simulacion.
         from services.sofia.cron_cotizaciones_sandbox import (

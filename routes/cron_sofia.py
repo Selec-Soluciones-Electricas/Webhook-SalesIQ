@@ -918,6 +918,27 @@ def register_sofia_cron_routes(app):
             ).strip().lower() == "true"
         )
 
+
+        multis_fuera_simulacion = 0
+
+        if not escritura_casos_sandbox and os.getenv(
+            "SOFIA_PROD_MULTI_REQUEST_ENABLED", "false"
+        ).strip().lower() == "true":
+            from services.sofia.sandbox_multis import (
+                separar_multis_simulacion,
+            )
+
+            consultas, multis_fuera_simulacion = (
+                separar_multis_simulacion(consultas)
+            )
+
+            if multis_fuera_simulacion:
+                current_app.logger.warning(
+                    "[SOFIA SANDBOX] Solicitudes mixtas excluidas "
+                    "solo de simulacion antigua: %s",
+                    multis_fuera_simulacion,
+                )
+
         if escritura_casos_sandbox and (postventas_auto or consultas_auto):
             from services.sofia.seleccion_postventas_auto import (
                 seleccionar_postventas_automaticas,
@@ -1348,7 +1369,8 @@ def register_sofia_cron_routes(app):
 
             "consultas_detectadas": total_consultas_generales,
             "postventas_detectadas": total_postventas,
-            "solicitudes_casos_detectadas": len(consultas),
+            "solicitudes_casos_detectadas": len(consultas) + multis_fuera_simulacion,
+            "solicitudes_mixtas_fuera_simulacion": multis_fuera_simulacion,
 
             "casos_ya_registrados": (
                 plan["ya_registradas"]

@@ -779,6 +779,16 @@ def register_sofia_cron_routes(app):
                 type(exc).__name__,
             )
 
+        # Historial Analytics independiente de resultados CRM.
+        try:
+            from services.sofia.sincronizacion_historial_analytics import procesar_cron_historial_analytics
+            procesar_cron_historial_analytics()
+        except Exception as exc:
+            current_app.logger.warning(
+                "[SOFIA HISTORIAL ANALYTICS] Fallo aislado tipo=%s",
+                type(exc).__name__,
+            )
+
         # 5. Cotizaciones Sandbox independientes de Casos.
         # El procesador antiguo permanece SIEMPRE en simulacion.
         from services.sofia.cron_cotizaciones_sandbox import (

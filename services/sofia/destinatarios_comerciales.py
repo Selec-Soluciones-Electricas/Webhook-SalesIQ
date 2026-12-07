@@ -9,13 +9,16 @@ def destinatarios_reales(tipo):
     responsables = {
         "cotizacion": "PATRICIO",
         "postventa": "DEIVYS",
-        "consulta": "PATRICIO",
+        "consulta": "LUIS",
         "cotizacion_incompleta": "PATRICIO",
     }
     responsable = responsables.get(tipo)
     if responsable is None:
         return None
-    nombres = (responsable, "EDERTH", "ELIAN", "CAROLINA", "LUIS")
+    nombres = (responsable,) + tuple(
+        n for n in ("EDERTH", "ELIAN", "CAROLINA", "LUIS")
+        if n != responsable
+    )
     correos = [
         os.getenv("SOFIA_MAIL_" + n, "ederth@selec.cl" if n == "EDERTH" else "").strip()
         for n in nombres

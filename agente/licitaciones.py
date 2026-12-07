@@ -57,6 +57,7 @@ Variables de entorno:
   LUGAR_ENTREGA_DEFECTO=Santiago
   FECHA_INDUSTRIAS=on  (ENAMI/Komatsu/Corrupac/TGN: fecha límite = llegada del correo + 24/48/72 h hábiles
       según 0-5 / 6-10 / 11+ productos; off = usar la fecha del correo)
+  FECHA_DEL_CORREO_REMITENTES=coupahost.com  (Industrias que sí usan la fecha del correo, ej. Glencore por Coupa)
   MODIFICAR_DESDE_INVITACION=on  (si llega otra vez una invitación con otra fecha de cierre, se actualiza;
       ver "MODIFICACIONES DE UNA LICITACIÓN YA CREADA". Requiere el scope ZohoCreator.report.UPDATE)
   GEN_ID=4710567000001934003
@@ -853,10 +854,11 @@ INICIALES_DEFECTO = ("MR=Maria Rengifo,PC=Patricio Cifuentes,JP=Juan Puerta,"
 REGLAS_DEFECTO = {
     # modo "primero": el primero recibe hasta llenar los 60; después, turno uno a uno entre el resto.
     # modo "turno":   siempre uno a uno entre todos (primero y resto), saltando a los que llegaron a 60.
-    "Codelco": {"modo": "primero", "primero": "MR", "resto": ["PC", "JP", "JG"], "respaldo": ["CS"]},
-    "Wherex": {"modo": "turno", "primero": "JG", "resto": ["PC", "JP", "MR"], "respaldo": []},
-    "Senegocia": {"modo": "turno", "primero": "PC", "resto": ["JP", "JG", "MR"], "respaldo": []},
-    "Industrias": {"modo": "turno", "primero": "MR", "resto": ["JG", "JP", "PC"], "respaldo": ["CS"]},
+    # Juan Puerta (JP) fuera de la asignación desde el 30-11-2026 (pedido del equipo)
+    "Codelco": {"modo": "primero", "primero": "MR", "resto": ["PC", "JG"], "respaldo": ["CS"]},
+    "Wherex": {"modo": "turno", "primero": "JG", "resto": ["PC", "MR"], "respaldo": []},
+    "Senegocia": {"modo": "turno", "primero": "PC", "resto": ["JG", "MR"], "respaldo": []},
+    "Industrias": {"modo": "turno", "primero": "MR", "resto": ["JG", "PC"], "respaldo": ["CS"]},
 }
 
 # Respaldo en memoria por si Creator no responde: {fecha: {persona: {...}}}
@@ -1445,7 +1447,7 @@ def modificar_licitacion(m: dict, analisis: dict) -> dict:
     lic_id = buscar_licitacion(m, analisis)
     if lic_id:
         portal = _portal(analisis.get("plataforma") or "", m.get("remitente", ""))
-        if _usa_plazo_industrias(portal):
+        if _usa_plazo_industrias(portal, m):
             # Industrias: la fecha límite es la calculada (24/48/72 h); el correo solo deja la nota
             return aplicar_modificacion(lic_id, m, {**analisis, "fecha_cierre": ""})
         return aplicar_modificacion(lic_id, m, analisis)
@@ -1487,14 +1489,44 @@ def plazo_industrias(m, n_productos):
     return _sumar_dias_habiles(_llegada_chile(m), horas // 24).replace(second=0, microsecond=0), horas
 
 
-def _usa_plazo_industrias(portal):
-    return portal == "Industrias" and os.getenv("FECHA_INDUSTRIAS", "on").lower() == "on"
+# Remitentes de Industrias que traen su propia fecha de cierre (ej. Glencore por Coupa):
+# para ellos se usa la fecha del correo, no la regla de 24/48/72 h.
+# FECHA_DEL_CORREO_REMITENTES="coupahost.com,otro.cl" (dominios o correos, separados por coma)
+FECHA_DEL_CORREO_DEFECTO = "coupahost.com"
+
+
+def _fecha_del_correo(m):
+    remitente = ((m or {}).get("remitente") or "").lower().strip(" <>")
+    dominio = remitente.rsplit("@", 1)[-1]
+    reglas = os.getenv("FECHA_DEL_CORREO_REMITENTES", FECHA_DEL_CORREO_DEFECTO)
+    for regla in (r.strip().lower().lstrip("@") for r in reglas.split(",")):
+        if regla and (remitente == regla or dominio == regla or dominio.endswith("." + regla)):
+            return True
+    return False
+
+
+def _usa_plazo_industrias(portal, m=None):
+    return (portal == "Industrias" and os.getenv("FECHA_INDUSTRIAS", "on").lower() == "on"
+            and not _fecha_del_correo(m))
 
 
 # Una creación (o modificación) a la vez: el servidor atiende varios correos en paralelo
 # (8 hilos) y dos correos de la misma licitación (ej. el original y un reenvío) podían
 # revisar "¿ya existe?" al mismo tiempo, no encontrarla y crearla los dos.
 _candado_creacion = threading.RLock()
+
+
+PATRON_PREFIJO_ASUNTO = re.compile(r"^\s*((re|rv|fw|fwd|reenviar|reenviado|respuesta)\s*:\s*)+", re.I)
+
+
+def referencia_sin_numero(m: dict) -> str:
+    """'SR-1a2b3c4d': referencia para correos de Industrias sin número (asunto sin RE:/RV: + remitente)."""
+    import hashlib
+    asunto = PATRON_PREFIJO_ASUNTO.sub("", m.get("subject") or "")
+    asunto = " ".join(asunto.lower().split())
+    remitente = (m.get("remitente") or "").lower().strip(" <>")
+    base = f"{asunto}|{remitente}" if asunto else (m.get("internetMessageId") or m.get("id") or "")
+    return "SR-" + hashlib.md5(base.encode("utf-8")).hexdigest()[:8].upper()
 
 
 def crear_licitacion(m: dict, analisis: dict) -> dict:
@@ -1514,13 +1546,17 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     if not analisis.get("relevante_selec"):
         return {"omitida": f"fuera del rubro: {analisis.get('motivo_relevancia', '')}"}
     if not id_proceso:
-        return {"omitida": "sin ID de proceso"}
+        # Correos sin número (ej. TGN directo): se arma una referencia estable con el asunto y el
+        # remitente, así se registra igual y el original y sus reenvíos no se duplican.
+        id_proceso = referencia_sin_numero(m)
+        analisis["id_proceso"] = id_proceso
+        log(f"sin ID de proceso: se usa la referencia {id_proceso}")
 
     cierre = _fecha_creator(analisis.get("fecha_cierre"))
     ahora = datetime.now(CHILE_TZ).replace(tzinfo=None)
     empresa = (analisis.get("empresa_compradora") or "").strip()
     portal = _portal(analisis.get("plataforma") or "", m.get("remitente", ""))
-    if cierre and cierre < ahora and not _usa_plazo_industrias(portal):
+    if cierre and cierre < ahora and not _usa_plazo_industrias(portal, m):
         return {"omitida": f"cerrada el {analisis.get('fecha_cierre')}"}
     if portal == "Industrias":
         # ENAMI: el N.º de petición de Oferta es el ID (también para no duplicar por Ref. correo)
@@ -1535,7 +1571,7 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
 
     # Industrias: la fecha límite se calcula por cantidad de productos (24/48/72 h hábiles)
     plazo_txt = ""
-    if _usa_plazo_industrias(portal):
+    if _usa_plazo_industrias(portal, m):
         cierre, horas = plazo_industrias(m, len(items))
         plazo_txt = (f"fecha límite calculada: {len(items)} productos -> {horas} h hábiles desde la llegada "
                      f"del correo ({_llegada_chile(m).strftime('%d-%m-%Y %H:%M')})")
@@ -1552,7 +1588,7 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     if existente:
         # Invitación repetida con otra fecha de cierre: se actualiza la fecha (y queda la nota)
         if (os.getenv("MODIFICAR_DESDE_INVITACION", "on").lower() == "on" and analisis.get("fecha_cierre")
-                and not _usa_plazo_industrias(portal)):
+                and not _usa_plazo_industrias(portal, m)):
             return aplicar_modificacion(existente, m, analisis, origen="Invitación recibida nuevamente",
                                         solo_si_cambia_fecha=True)
         return {"omitida": "ya existe", "id": existente}

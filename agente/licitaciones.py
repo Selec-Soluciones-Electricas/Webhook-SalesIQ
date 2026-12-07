@@ -54,6 +54,8 @@ Variables de entorno:
       para medir sus licitaciones. Tiene que existir como opción en Creator. Sin la variable,
       el propietario es el mismo que LICITACION_ASIGNADO)
   ASIGNACION_POR_TIPO=on  ASIGNACION_INICIALES  ASIGNACION_MAX=60  ASIGNACION_REGLAS (ver abajo)
+  ASIGNACION_MUCHOS_PRODUCTOS=15  ASIGNADO_MUCHOS_PRODUCTOS=Luis Hurtado
+      (licitaciones con 15 productos o más se asignan a esa persona, en cualquier portal; 0 = desactivado)
   LUGAR_ENTREGA_DEFECTO=Santiago
   FECHA_INDUSTRIAS=on  (ENAMI/Komatsu/Corrupac/TGN: fecha límite = llegada del correo + 24/48/72 h hábiles
       según 0-5 / 6-10 / 11+ productos; off = usar la fecha del correo)
@@ -1643,8 +1645,15 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
         avisos.append(f"lugar de entrega '{analisis.get('lugar_entrega') or 'no indicado'}' no está en la lista: "
                       f"se puso '{lugar}'")
 
-    # Asignado a: por tipo de portal, con cupo diario de 60 productos por persona
-    asignado, motivo_asignado = elegir_asignado(portal, fecha=cierre)
+    # Asignado a: licitaciones grandes (ASIGNACION_MUCHOS_PRODUCTOS o más) van a una persona fija;
+    # el resto, por tipo de portal, con cupo diario de 60 productos por persona.
+    # No cuentan para el turno: el turno solo mira a las personas de la regla del portal.
+    limite_grandes = int(os.getenv("ASIGNACION_MUCHOS_PRODUCTOS", "15"))
+    if limite_grandes > 0 and len(productos) >= limite_grandes:
+        asignado = os.getenv("ASIGNADO_MUCHOS_PRODUCTOS", "Luis Hurtado")
+        motivo_asignado = f"{limite_grandes} productos o más"
+    else:
+        asignado, motivo_asignado = elegir_asignado(portal, fecha=cierre)
     log(f"{id_proceso}: asignado a {asignado} ({len(productos)} productos; {motivo_asignado})")
     # Propietario: un alias del agente (ej. "Agente IA") para medir lo que crea el agente.
     # Sin la variable, queda la persona de LICITACION_ASIGNADO (comportamiento anterior).

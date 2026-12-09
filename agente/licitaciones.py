@@ -710,6 +710,107 @@ PORTALES_CON_NUMERO = ("Codelco", "Wherex", "Senegocia")
 REF_NOTAS = "Ref. correo"
 
 
+# =========================================================
+# AVISO POR CORREO AL ASIGNADO (particulares)
+# =========================================================
+# AVISO_ASIGNADO="Joaquin Gonzalez=joaquin@selec.cl"  (varias personas separadas por coma)
+# AVISO_ASIGNADO_PORTALES="Industrias"                 (tipos que avisan)
+# Solo lo envía el agente al crear la licitación: los cambios manuales en Creator no avisan.
+
+def _destinos_aviso() -> dict:
+    destinos = {}
+    for par in os.getenv("AVISO_ASIGNADO", "Joaquin Gonzalez=joaquin@selec.cl").split(","):
+        if "=" in par:
+            nombre, correo = par.split("=", 1)
+            if nombre.strip() and correo.strip():
+                destinos[_normalizar_nombre(nombre)] = correo.strip()
+    return destinos
+
+
+def _normalizar_nombre(texto: str) -> str:
+    texto = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode()
+    return " ".join(texto.lower().split())
+
+
+def avisar_asignado(m: dict, lic_id, datos: dict, items: list[dict], cliente: str, cierre) -> str:
+    """
+    Envía un correo al asignado (si está en AVISO_ASIGNADO y el tipo está en AVISO_ASIGNADO_PORTALES)
+    con los datos de la licitación y el correo original adjunto.
+    Devuelve un texto con el resultado; nunca lanza excepción (la licitación ya está creada).
+    """
+    import base64
+    from agente.correo import _graph, leer_mime
+
+    portales = {p.strip().lower() for p in os.getenv("AVISO_ASIGNADO_PORTALES", "Industrias").split(",") if p.strip()}
+    if (datos.get("Portal") or "").lower() not in portales:
+        return ""
+    destino = _destinos_aviso().get(_normalizar_nombre(datos.get("Asignado_a")))
+    if not destino:
+        return ""
+
+    try:
+        nombre = datos.get("Nombre_de_Trato") or "(sin nombre)"
+        esc = html.escape
+        filas = "".join(
+            f"<li>{esc((it.get('descripcion') or 'Sin descripción')[:150])}"
+            f"{' — Cant: ' + esc(str(it.get('cantidad'))) if it.get('cantidad') else ''}</li>"
+            for it in items[:20])
+        if len(items) > 20:
+            filas += f"<li>… y {len(items) - 20} más</li>"
+        url_creator = os.getenv("AVISO_URL_CREATOR",
+                                "https://creatorapp.zoho.com/selecspa/selec#Form:Licitaci_n?recLinkID=")
+        link_creator = f"{url_creator}{lic_id}&viewLinkName=Licitaci_n_Report" if lic_id else ""
+        fila = "<tr><td style='padding:4px 12px 4px 0'><b>{}</b></td><td>{}</td></tr>"
+        tabla = "".join(fila.format(k, esc(str(v))) for k, v in [
+            ("Nombre", nombre),
+            ("Cliente", cliente or "-"),
+            ("Fecha límite oferta", cierre.strftime("%d-%m-%Y %H:%M") if cierre else "-"),
+            ("Productos", len(items)),
+            ("Correo de", m.get("remitente") or "-"),
+            ("Asunto", m.get("subject") or "-"),
+        ])
+        cuerpo = (
+            "<div style='font-family:Arial;font-size:13px'>"
+            f"<p>Hola {esc(datos['Asignado_a'].split()[0])},</p>"
+            "<p>El agente registró un particular y te lo asignó:</p>"
+            f"<table style='border-collapse:collapse;font-size:13px'>{tabla}</table>"
+            f"<ul>{filas}</ul>"
+            + (f"<p><a href='{esc(link_creator)}'>Abrir la licitación en Creator</a></p>" if link_creator else "")
+            + "<p>Se adjunta el correo original.</p></div>"
+        )
+        mensaje = {
+            "subject": f"Nuevo particular asignado: {nombre}"[:250],
+            "body": {"contentType": "HTML", "content": cuerpo},
+            "toRecipients": [{"emailAddress": {"address": destino}}],
+        }
+
+        # Correo original adjunto (.eml); si pesa mucho, sin sus adjuntos; si aún pesa, no se adjunta
+        nota_adjunto = ""
+        try:
+            maximo = float(os.getenv("AVISO_ADJUNTO_MAX_MB", "3")) * 1024 * 1024
+            mime = leer_mime(m["buzon"], m["id"])
+            if len(mime) > maximo:
+                mime = eml_sin_adjuntos(mime)
+            if len(mime) <= maximo:
+                mensaje["attachments"] = [{
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": "correo_original.eml",
+                    "contentType": "message/rfc822",
+                    "contentBytes": base64.b64encode(mime).decode(),
+                }]
+            else:
+                nota_adjunto = " (sin el correo adjunto: pesa demasiado)"
+        except Exception as e:
+            nota_adjunto = f" (sin el correo adjunto: {type(e).__name__})"
+
+        remitente = os.getenv("AVISO_REMITENTE") or m["buzon"]
+        _graph("POST", f"/users/{remitente}/sendMail",
+               json={"message": mensaje, "saveToSentItems": True})
+        return f"aviso enviado a {destino}{nota_adjunto}"
+    except Exception as e:
+        return f"aviso a {destino} no enviado: {type(e).__name__}: {str(e)[:200]}"
+
+
 def resumen_productos(analisis, items):
     """Lo que solicitan, en pocas palabras (ej. "Cables y terminales"), para Industrias."""
     texto = " ".join((analisis.get("resumen_productos") or "").split()).strip(" .")
@@ -1744,6 +1845,12 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
                 log(f"{id_proceso}: {resultado_crm}")
             else:
                 avisos.append(resultado_crm)
+        # Aviso por correo al asignado (ej. Joaquín con los particulares de Industrias)
+        resultado_aviso = avisar_asignado(m, lic_id, datos, items, cliente_nombre, cierre)
+        if resultado_aviso.startswith("aviso enviado"):
+            log(f"{id_proceso}: {resultado_aviso}")
+        elif resultado_aviso:
+            avisos.append(resultado_aviso)
         for aviso in avisos:
             log(f"⚠ {id_proceso}: {aviso}")
         return {"creada": True, "id": lic_id, "cliente": cliente_nombre, "asignado": asignado,

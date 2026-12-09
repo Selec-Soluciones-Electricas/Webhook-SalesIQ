@@ -513,7 +513,7 @@ def contenido_evento_coupa(link: str) -> tuple[str, list[str]]:
 
 def completar_desde_coupa(m: dict, cuerpo: str, pdfs: list[dict], analisis: dict) -> dict:
     """
-    Correos de Coupa sin productos: se lee la página pública del evento y se vuelve a analizar.
+    Correos de Coupa: se lee la página del evento (artículos reales) y se vuelve a analizar.
     Si aun así no hay productos, se registra con un ítem genérico para que no se pierda el evento.
     Los recordatorios de cierre se tratan como invitación (si ya existe, no se duplica).
     """
@@ -521,8 +521,10 @@ def completar_desde_coupa(m: dict, cuerpo: str, pdfs: list[dict], analisis: dict
         return analisis
     if analisis.get("tipo") == "recordatorio_cierre":
         analisis["tipo"] = "invitacion_licitacion"
-    if analisis.get("items") or analisis.get("tipo") not in ("invitacion_licitacion", "solicitud_cotizacion"):
+    if analisis.get("tipo") not in ("invitacion_licitacion", "solicitud_cotizacion"):
         return analisis
+    # Los correos de Coupa no traen los artículos: aunque la IA arme un ítem con el título del
+    # evento (ej. "Materiales (módulo general eléctrico)"), siempre se leen los reales de la página.
     if os.getenv("COUPA_LEER_EVENTO", "on").lower() == "on":
         if not m.get("link_proceso"):
             try:
@@ -534,6 +536,12 @@ def completar_desde_coupa(m: dict, cuerpo: str, pdfs: list[dict], analisis: dict
             nota = "Coupa: el agente aceptó " + " y ".join(aceptado) + " (COUPA_ACEPTAR_TERMINOS)."
             log(nota)
             analisis["resumen"] = f"{analisis.get('resumen', '')} {nota}".strip()
+        if not re.search(r"cantidad esperada|elementos y servicios", extra or "", re.I):
+            # La página no mostró los artículos: un ítem armado solo con el título no sirve
+            if analisis.get("items"):
+                log("Coupa: la página no mostró artículos; se descartan los ítems deducidos del título")
+            analisis["items"] = []
+            extra = ""
         if extra:
             nuevo = analizar(m, f"{cuerpo}\n\n=== DETALLE DEL EVENTO EN COUPA (página pública) ===\n{extra}", pdfs)
             if nuevo.get("items"):
@@ -543,6 +551,8 @@ def completar_desde_coupa(m: dict, cuerpo: str, pdfs: list[dict], analisis: dict
                 if aceptado:
                     nuevo["resumen"] = f"{nuevo.get('resumen', '')} {nota}".strip()
                 return nuevo
+    if analisis.get("items"):
+        return analisis
     if os.getenv("COUPA_ITEM_GENERICO", "on").lower() == "on":
         evento = analisis.get("id_proceso") or ""
         analisis["items"] = [{
@@ -1347,6 +1357,12 @@ def probar_correo(texto: str, buzon: str | None = None, procesar: bool = False) 
         resultado["ya_en_analytics"] = f"no se pudo consultar: {str(e)[:150]}"
     resultado["remitente_resuelto"] = m.get("remitente")
     resultado["reenviado_por"] = m.get("reenviado_por")
+    if not resultado["permitido"]:
+        resultado["aviso_remitente"] = ("El remitente no está en CORREO_REMITENTES: el agente no procesa este correo. "
+                                        "El análisis de abajo es solo de prueba.")
+        m.setdefault("remitente", resultado["de"] or "")
+        m.setdefault("buzon", buzon)
+        m.setdefault("internetMessageId", m.get("internetMessageId") or m["id"])
     if procesar:
         if not resultado["permitido"]:
             resultado["error"] = "El remitente no está permitido: no se procesa"
@@ -1367,6 +1383,9 @@ def probar_correo(texto: str, buzon: str | None = None, procesar: bool = False) 
     resultado["cuerpo_inicio"] = cuerpo[:600]
     analisis = analizar(m, cuerpo, pdfs)
     resultado["items_ia"] = len(analisis.get("items") or [])
+    # Coupa (Glencore): misma lectura de la página del evento que en el proceso normal
+    analisis = completar_desde_coupa(m, cuerpo, pdfs, analisis)
+    resultado["items_con_coupa"] = len(analisis.get("items") or [])
     try:
         from agente.historial import aplicar_historial, aplicar_exclusiones
         aplicar_historial(analisis)

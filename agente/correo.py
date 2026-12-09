@@ -280,7 +280,7 @@ EXCLUIR_LINK = re.compile(
     re.IGNORECASE,
 )
 # Si ningún botón coincide por texto: enlaces que parecen del proceso
-LINK_PLATAFORMA = re.compile(r"purchase-bids|wherex\.com/secured|ariba\.com|senegocia", re.IGNORECASE)
+LINK_PLATAFORMA = re.compile(r"purchase-bids|wherex\.com/secured|ariba\.com|senegocia|coupahost\.com/quotes", re.IGNORECASE)
 
 
 # URLs que identifican directamente el detalle del proceso (aunque el botón no tenga texto)
@@ -360,6 +360,199 @@ def link_proceso(buzon: str, mensaje_id: str) -> str:
     if plataforma:
         return max(plataforma, key=len)
     return ""
+
+
+# =========================================================
+# COUPA (ej. Glencore): la invitación no trae los productos, pero el link del evento es público
+# =========================================================
+# COUPA_DOMINIOS="coupahost.com"  COUPA_LEER_EVENTO=on  COUPA_ITEM_GENERICO=on
+# COUPA_ACEPTAR_TERMINOS=on  (marca intención de participar y acepta los términos para poder ver los artículos)
+class _TextoHTML(HTMLParser):
+    """Texto visible de una página HTML (sin scripts ni estilos), una línea por bloque."""
+    BLOQUES = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "section", "dd", "dt"}
+
+    def __init__(self):
+        super().__init__()
+        self.partes, self._omitir = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg"):
+            self._omitir += 1
+        elif tag in self.BLOQUES:
+            self.partes.append("\n")
+        elif tag in ("td", "th"):
+            self.partes.append(" | ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg") and self._omitir:
+            self._omitir -= 1
+
+    def handle_data(self, data):
+        if not self._omitir and data.strip():
+            self.partes.append(data.strip() + " ")
+
+    def texto(self):
+        lineas = ("".join(self.partes)).splitlines()
+        return "\n".join(" ".join(l.split()) for l in lineas if l.strip())
+
+
+def es_coupa(m: dict) -> bool:
+    dominios = [d.strip().lower() for d in os.getenv("COUPA_DOMINIOS", "coupahost.com").split(",") if d.strip()]
+    remitente = (m.get("remitente") or "").lower()
+    return any(remitente.endswith(d) or f"@{d}" in remitente or f".{d}" in remitente for d in dominios)
+
+
+def urls_evento_coupa(link: str) -> list[str]:
+    """
+    Del link del botón ("…/external_responses/<token>/terms?quote_request_id=…") a las páginas
+    públicas del evento: "Mi respuesta" (donde están los artículos) e "Información de evento".
+    COUPA_RUTAS="," + "/event_info" por defecto (vacío = la página base del token, que es "Mi respuesta").
+    """
+    partes = urlparse(link or "")
+    if "coupahost.com" not in partes.netloc.lower():
+        return []
+    ruta = re.sub(r"/(terms|event_info|lines|response|intent|edit)[^/]*/?$", "", partes.path.rstrip("/"))
+    if "/external_responses/" not in ruta:
+        return []
+    base = f"{partes.scheme or 'https'}://{partes.netloc}{ruta}"
+    sufijos = [x.strip() for x in os.getenv("COUPA_RUTAS", ",/edit,/event_info").split(",")]
+    return list(dict.fromkeys(base + sufijo for sufijo in sufijos))
+
+
+def _texto_pagina(html: str) -> str:
+    lector = _TextoHTML()
+    lector.feed(html or "")
+    return lector.texto()
+
+
+def aceptar_evento_coupa(sesion, base: str, html_info: str) -> list[str]:
+    """
+    Marca "Tengo intención de participar" y acepta los Términos y condiciones del evento, igual
+    que el botón de la página (mismas llamadas). Devuelve un resumen de lo aceptado para la nota.
+    Se controla con COUPA_ACEPTAR_TERMINOS (on por defecto, pedido del equipo).
+    """
+    hecho = []
+    csrf = re.search(r'name="csrf-token"\s+content="([^"]+)"', html_info)
+    if not csrf:
+        log("Coupa: no se encontró el token de seguridad (csrf): no se acepta nada")
+        return hecho
+    cabeceras = {"X-CSRF-Token": csrf.group(1), "X-Requested-With": "XMLHttpRequest",
+                 "Referer": base + "/event_info", "Accept": "application/json, text/javascript, */*"}
+    # 1) Intención de participar
+    participacion = re.search(r'id="existing_participation"[^>]*value="([^"]*)"', html_info)
+    url_participacion = re.search(r'id="existing_participation"[^>]*data-url="([^"]+)"', html_info)
+    if url_participacion and (not participacion or participacion.group(1) != "intended"):
+        resp = sesion.patch(url_participacion.group(1).replace("&amp;", "&"), timeout=30, headers=cabeceras,
+                            data={"decline_reason": "", "participation": "true"})
+        log(f"Coupa: intención de participar -> {resp.status_code}")
+        if resp.status_code < 300:
+            hecho.append("intención de participar")
+    # 2) Términos y condiciones: los que aún no están aceptados
+    pendientes = []
+    for id_termino in re.findall(r's-term"\s+data-id="(\d+)"', html_info):
+        aceptado = re.search(rf'id="term_{id_termino}_true"[^>]*checked', html_info)
+        if not aceptado:
+            pendientes.append(id_termino)
+    if pendientes:
+        datos = {}
+        for id_termino in pendientes:
+            datos[f"terms_responses[{id_termino}][accepted]"] = "true"
+            datos[f"terms_responses[{id_termino}][comment]"] = ""
+        partes = urlparse(base)
+        resp = sesion.patch(f"{partes.scheme}://{partes.netloc}/quotes/external_responses/set_terms_responses",
+                            timeout=30, headers=cabeceras, data=datos)
+        todos = None
+        try:
+            todos = resp.json().get("all_terms_accepted")
+        except Exception:
+            pass
+        log(f"Coupa: términos {pendientes} -> {resp.status_code} (todos aceptados: {todos})")
+        if resp.status_code < 300:
+            documentos = sorted(set(re.findall(r">\s*([^<>]+?\.pdf)\s*<", html_info)))
+            hecho.append("términos y condiciones" + (f" ({', '.join(documentos)})" if documentos else ""))
+    return hecho
+
+
+def contenido_evento_coupa(link: str) -> tuple[str, list[str]]:
+    """
+    Texto de las páginas del evento de Coupa (información y "Mi respuesta" con los artículos).
+    Si COUPA_ACEPTAR_TERMINOS=on, antes acepta la intención de participar y los términos.
+    Devuelve (texto, lo_aceptado).
+    """
+    urls = urls_evento_coupa(link)
+    if not urls:
+        return "", []
+    base = urls[0]
+    sesion = requests.Session()
+    sesion.headers["User-Agent"] = "Mozilla/5.0 (SELEC agente de licitaciones)"
+    textos, vistos, aceptado = [], set(), []
+    try:
+        info = sesion.get(base + "/event_info", timeout=30)
+        if info.status_code == 200 and os.getenv("COUPA_ACEPTAR_TERMINOS", "on").lower() == "on":
+            aceptado = aceptar_evento_coupa(sesion, base, info.text)
+    except Exception as e:
+        log(f"Coupa: no se pudo aceptar el evento: {str(e)[:200]}")
+    for url in urls:
+        try:
+            resp = sesion.get(url, timeout=30, allow_redirects=True)
+            if resp.status_code != 200:
+                log(f"Coupa: {url.rsplit('/', 1)[-1]} respondió {resp.status_code}")
+                continue
+            texto = _texto_pagina(resp.text)
+            if not texto or texto in vistos:
+                continue
+            vistos.add(texto)
+            articulos = bool(re.search(r"elementos y servicios|cantidad esperada", texto, re.I))
+            log(f"Coupa: {resp.url.rsplit('/', 1)[-1][:40]} -> {len(texto)} caracteres"
+                f"{' (con artículos)' if articulos else ''}")
+            textos.append(f"--- {resp.url} ---\n{texto[:15000]}")
+        except Exception as e:
+            log(f"Coupa: no se pudo leer {url}: {str(e)[:150]}")
+    return "\n\n".join(textos)[:30000], aceptado
+
+
+def completar_desde_coupa(m: dict, cuerpo: str, pdfs: list[dict], analisis: dict) -> dict:
+    """
+    Correos de Coupa sin productos: se lee la página pública del evento y se vuelve a analizar.
+    Si aun así no hay productos, se registra con un ítem genérico para que no se pierda el evento.
+    Los recordatorios de cierre se tratan como invitación (si ya existe, no se duplica).
+    """
+    if not es_coupa(m):
+        return analisis
+    if analisis.get("tipo") == "recordatorio_cierre":
+        analisis["tipo"] = "invitacion_licitacion"
+    if analisis.get("items") or analisis.get("tipo") not in ("invitacion_licitacion", "solicitud_cotizacion"):
+        return analisis
+    if os.getenv("COUPA_LEER_EVENTO", "on").lower() == "on":
+        if not m.get("link_proceso"):
+            try:
+                m["link_proceso"] = link_proceso(m["buzon"], m["id"])
+            except Exception as e:
+                log(f"Coupa: no se pudo leer el link del evento: {e}")
+        extra, aceptado = contenido_evento_coupa(m.get("link_proceso", ""))
+        if aceptado:
+            nota = "Coupa: el agente aceptó " + " y ".join(aceptado) + " (COUPA_ACEPTAR_TERMINOS)."
+            log(nota)
+            analisis["resumen"] = f"{analisis.get('resumen', '')} {nota}".strip()
+        if extra:
+            nuevo = analizar(m, f"{cuerpo}\n\n=== DETALLE DEL EVENTO EN COUPA (página pública) ===\n{extra}", pdfs)
+            if nuevo.get("items"):
+                if nuevo.get("tipo") == "recordatorio_cierre":
+                    nuevo["tipo"] = "invitacion_licitacion"
+                log(f"Coupa: {len(nuevo['items'])} ítems leídos desde la página del evento")
+                if aceptado:
+                    nuevo["resumen"] = f"{nuevo.get('resumen', '')} {nota}".strip()
+                return nuevo
+    if os.getenv("COUPA_ITEM_GENERICO", "on").lower() == "on":
+        evento = analisis.get("id_proceso") or ""
+        analisis["items"] = [{
+            "descripcion": f"Revisar productos en el evento Coupa {evento} ({analisis.get('nombre_proceso') or m.get('subject', '')})"[:500],
+            "cantidad": "1",
+            "del_rubro": True,
+        }]
+        analisis["relevante_selec"] = True
+        log("Coupa: sin productos legibles, se registra con un ítem genérico")
+    return analisis
 
 
 def leer_mime(buzon: str, mensaje_id: str) -> bytes:
@@ -1023,6 +1216,8 @@ def procesar_correo(m: dict, dry_run: bool, actualizar: bool = False) -> dict:
         log(f"no se pudieron leer los adjuntos: {e}")
         pdfs = []
     analisis = analizar(m, cuerpo, pdfs)
+    # Coupa (Glencore): si la invitación no trae productos, se leen desde la página del evento
+    analisis = completar_desde_coupa(m, cuerpo, pdfs, analisis)
     if pdfs or not (analisis.get("items") or []):
         log(f"{m.get('subject', '')[:60]!r}: {len(pdfs)} PDF leídos "
             f"({', '.join(p['nombre'] for p in pdfs) or 'ninguno'}), {len(analisis.get('items') or [])} ítems")
@@ -1041,7 +1236,8 @@ def procesar_correo(m: dict, dry_run: bool, actualizar: bool = False) -> dict:
     except Exception as e:
         log(f"no se pudieron aplicar las exclusiones de productos: {e}")
     try:
-        m["link_proceso"] = link_proceso(m["buzon"], m["id"])
+        if not m.get("link_proceso"):
+            m["link_proceso"] = link_proceso(m["buzon"], m["id"])
     except Exception as e:
         log(f"no se pudo leer el link del proceso: {e}")
         m["link_proceso"] = ""

@@ -500,11 +500,15 @@ def contenido_evento_coupa(link: str) -> tuple[str, list[str]]:
                 continue
             texto = _texto_pagina(resp.text)
             if not texto or texto in vistos:
+                log(f"Coupa: {url.rsplit('/', 1)[-1][:40]} -> misma página que la anterior ({resp.url[-60:]})")
                 continue
             vistos.add(texto)
             articulos = bool(re.search(r"elementos y servicios|cantidad esperada", texto, re.I))
             log(f"Coupa: {resp.url.rsplit('/', 1)[-1][:40]} -> {len(texto)} caracteres"
                 f"{' (con artículos)' if articulos else ''}")
+            if not articulos:
+                # Para diagnosticar: qué muestra la página cuando no trae artículos (ej. evento cerrado)
+                log(f"Coupa: inicio de la página: {' '.join(texto.split())[:250]}")
             textos.append(f"--- {resp.url} ---\n{texto[:15000]}")
         except Exception as e:
             log(f"Coupa: no se pudo leer {url}: {str(e)[:150]}")

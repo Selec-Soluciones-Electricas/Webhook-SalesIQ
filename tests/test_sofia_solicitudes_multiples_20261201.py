@@ -153,7 +153,7 @@ def test_segundo_caso_con_clave_y_enlace_original():
         assert r['estado'] == 'creado'
         assert r['clave_caso'] == clave
         assert creado['ID_de_llamada_Retell'] == clave
-        assert creado['Owner']['id'] == '4358923000098163001'
+        assert creado['Owner']['id'] == '4358923000000251013'
         assert 'Call ID: '+CALL in creado['Description']
         assert notificar_caso_comercial_creado(r,cls,conexion=c,http_post=enviar)['estado']=='enviado'
     assert CALL in enviar.call_args.kwargs['json']['data'][0]['content']

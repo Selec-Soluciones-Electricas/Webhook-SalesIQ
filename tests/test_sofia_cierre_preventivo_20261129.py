@@ -163,7 +163,7 @@ class CasoCreacionPrioridad(unittest.TestCase):
         respuestas = [
             _resp(204),
             _resp(200, {'data': [{'id': '123456', 'ID_de_llamada_Retell': ident,
-                                  'Subject': asunto, 'Owner': {'id': '4358923000098163001'}}]})
+                                  'Subject': asunto, 'Owner': {'id': '4358923000000251013'}}]})
         ]
         c = {'base': 'https://www.zohoapis.com', 'obtener_token': lambda: 'token_prueba',
              'http_get': Mock(side_effect=respuestas)}

@@ -217,7 +217,10 @@ def _responsable_caso(tipo):
     # IDs del mismo CRM confirmados en el Deluge de SELEC.
     if tipo == "postventa":
         return "4358923000005305004"
-    if tipo in ("consulta", "cotizacion_incompleta"):
+    if tipo == "consulta":
+        from services.sofia.formato_final import LUIS_ID
+        return LUIS_ID
+    if tipo == "cotizacion_incompleta":
         return "4358923000098163001"
     return None
 

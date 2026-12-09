@@ -371,7 +371,7 @@ def correo_caso(
 
     responsable = {
         "postventa": "Deivys Almario",
-        "consulta": "Patricio Cifuentes",
+        "consulta": "Luis Hurtado",
         "cotizacion_incompleta": "Patricio Cifuentes",
     }.get(tipo)
 

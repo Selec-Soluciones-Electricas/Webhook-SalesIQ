@@ -95,6 +95,44 @@ class CronComercial(unittest.TestCase):
         self.assertEqual(r["pendientes_por_continuar"], 0)
         self.assertEqual(escritor.call_count, 2)
 
+    def test_datos_incompletos_no_bloquean_siguiente(self):
+        escritor = Mock(side_effect=[
+            {"estado": "bloqueado", "motivo": "datos_incompletos"},
+            {"estado": "creado", "deal_id": "987"},
+        ])
+        aviso = Mock(return_value={"estado": "enviado"})
+        items = [
+            llamada("call_antigua", NOW - 60000),
+            llamada("call_pendiente", NOW - 59000),
+            llamada("call_tercera", NOW - 58000),
+        ]
+        with patch.dict(os.environ, ENV, clear=True):
+            r = procesar_cron_comercial(
+                entradas(items), diagnosticar=listo,
+                escribir=escritor, notificar=aviso)
+        self.assertEqual(r["recuento"]["bloqueados"], 1)
+        self.assertEqual(r["recuento"]["creados"], 1)
+        self.assertEqual(r["pendientes_por_continuar"], 1)
+        self.assertEqual(escritor.call_count, 2)
+        aviso.assert_called_once()
+        self.assertEqual(aviso.call_args.args[1]["call_id"], "call_pendiente")
+
+    def test_otro_bloqueo_conserva_limite(self):
+        escritor = Mock(return_value={
+            "estado": "bloqueado",
+            "motivo": "contacto_no_verificable",
+        })
+        aviso = Mock()
+        with patch.dict(os.environ, ENV, clear=True):
+            r = procesar_cron_comercial(
+                entradas([llamada("call_a"), llamada("call_b")]),
+                diagnosticar=listo, escribir=escritor,
+                notificar=aviso)
+        self.assertEqual(r["recuento"]["bloqueados"], 1)
+        self.assertEqual(r["pendientes_por_continuar"], 1)
+        escritor.assert_called_once()
+        aviso.assert_not_called()
+
     def test_limite_un_registro_por_cron(self):
         escritor = Mock(return_value={"estado": "creado"})
         with patch.dict(os.environ, ENV, clear=True):

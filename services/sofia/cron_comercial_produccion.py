@@ -106,8 +106,11 @@ def procesar_cron_comercial(resultado, *, diagnosticar=None, escribir=None, noti
             break  # Nunca reintentar automáticamente un resultado incierto.
         else:
             recuento["bloqueados"] += 1
-            escrituras += 1
             codigo = decision.get("motivo") if isinstance(decision, dict) else None
+            # Los datos incompletos se detectan antes de cualquier POST.
+            # No deben impedir el procesamiento de otras cotizaciones.
+            if estado != "bloqueado" or codigo != "datos_incompletos":
+                escrituras += 1
             if not isinstance(codigo, str) or re.fullmatch(r"[a-z0-9_]{1,80}", codigo) is None:
                 codigo = "codigo_no_disponible"
             logging.getLogger(__name__).warning(

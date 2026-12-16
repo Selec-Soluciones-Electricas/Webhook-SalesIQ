@@ -2,6 +2,20 @@
 import re
 
 
+def normalizar_formato_rut(rut):
+    """Normaliza separadores sin alterar los digitos ni el DV."""
+    if not isinstance(rut, str):
+        return None
+    limpio = re.sub(r"[.\s]", "", rut.upper())
+    if not re.fullmatch(r"[0-9]+(?:-[0-9]+)*-[0-9K]", limpio):
+        return None
+    cuerpo, dv = limpio.rsplit("-", 1)
+    cuerpo = cuerpo.replace("-", "")
+    if not re.fullmatch(r"[0-9]{7,8}", cuerpo):
+        return None
+    return cuerpo + "-" + dv
+
+
 def validar_rut_chileno(rut):
     """Valida el formato y digito verificador de un RUT chileno."""
 

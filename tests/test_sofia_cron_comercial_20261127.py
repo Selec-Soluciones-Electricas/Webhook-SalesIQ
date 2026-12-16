@@ -133,6 +133,22 @@ class CronComercial(unittest.TestCase):
         escritor.assert_called_once()
         aviso.assert_not_called()
 
+    def test_solicitud_atendida_por_whatsapp_no_se_duplica(self):
+        escritor = Mock(return_value={"estado": "creado"})
+        aviso = Mock(return_value={"estado": "enviado"})
+        items = [
+            llamada("call_3878a4f060edc038d3107599df9", NOW - 60000),
+            llamada("call_nueva", NOW - 59000),
+        ]
+        with patch.dict(os.environ, ENV, clear=True):
+            r = procesar_cron_comercial(
+                entradas(items), diagnosticar=listo,
+                escribir=escritor, notificar=aviso)
+        escritor.assert_called_once_with(items[1], autorizar=True)
+        self.assertEqual(r["recuento"]["creados"], 1)
+        self.assertEqual(r["pendientes_por_continuar"], 0)
+        aviso.assert_called_once()
+
     def test_limite_un_registro_por_cron(self):
         escritor = Mock(return_value={"estado": "creado"})
         with patch.dict(os.environ, ENV, clear=True):

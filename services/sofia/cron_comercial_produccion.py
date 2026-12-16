@@ -68,6 +68,12 @@ def procesar_cron_comercial(resultado, *, diagnosticar=None, escribir=None, noti
     pendientes = 0
     correos = {"enviados": 0, "bloqueados": 0, "resultado_incierto": 0}
     for indice, (_, _, llamada) in enumerate(lista):
+        # Solicitud del 14-12-2026 atendida mediante WhatsApp.
+        # Negocio CRM existente: Cotizacion 979022.
+        # Conservar historial Retell sin duplicar el negocio.
+        if llamada.get("call_id") == "call_3878a4f060edc038d3107599df9":
+            continue
+
         if escrituras >= int(limite):
             pendientes = len(lista) - indice
             break

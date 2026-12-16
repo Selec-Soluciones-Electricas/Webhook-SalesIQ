@@ -357,12 +357,8 @@ def preparar_registros_cotizacion_sandbox(
     call_id = borrador.get("call_id")
 
     empresa = str(cuenta.get("empresa") or "").strip()
-    rut = (
-        str(cuenta.get("rut") or "")
-        .replace(".", "")
-        .replace(" ", "")
-        .upper()
-    )
+    from services.retell_validadores import normalizar_formato_rut
+    rut = normalizar_formato_rut(cuenta.get("rut")) or ""
     nombre = str(contacto.get("nombre") or "").strip()
     correo = str(contacto.get("correo") or "").strip()
     telefono = str(contacto.get("telefono") or "").strip()

@@ -2,6 +2,7 @@ import re
 from services.retell_productos import convertir_productos_retell
 from services.retell_validadores import (
     validar_rut_chileno,
+    normalizar_formato_rut,
     validar_email_retell,
     validar_telefono_retell,
 )
@@ -61,18 +62,10 @@ def preparar_cotizacion_retell(datos, *, permitir_rut_ficticio=False):
     # Validar los datos del cliente antes de procesar la cotizacion
     errores_validacion = []
 
-    rut_normalizado = (
-        cotizacion["rut"]
-        .replace(".", "")
-        .replace(" ", "")
-        .upper()
-    )
+    rut_normalizado = normalizar_formato_rut(cotizacion["rut"])
 
     if permitir_rut_ficticio:
-        rut_valido = re.fullmatch(
-            r"[0-9]{7,8}-[0-9K]",
-            rut_normalizado
-        ) is not None
+        rut_valido = rut_normalizado is not None
     else:
         rut_valido = validar_rut_chileno(cotizacion["rut"])
 
@@ -93,6 +86,9 @@ def preparar_cotizacion_retell(datos, *, permitir_rut_ficticio=False):
         }
 
 
+
+    if rut_normalizado is not None:
+        cotizacion["rut"] = rut_normalizado
 
     try:
         productos = convertir_productos_retell(texto_productos)

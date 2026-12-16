@@ -13,12 +13,8 @@ _CORREO = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\Z")
 
 
 def normalizar_rut(rut):
-    if not isinstance(rut, str):
-        return None
-    normalizado = rut.replace(".", "").replace(" ", "").upper().strip()
-    if not re.fullmatch(r"[0-9]{7,8}-[0-9K]", normalizado):
-        return None
-    return normalizado
+    from services.retell_validadores import normalizar_formato_rut
+    return normalizar_formato_rut(rut)
 
 
 def _id_valido(identificador):

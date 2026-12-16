@@ -92,3 +92,39 @@ def test_resolver_cliente_pasa_validacion_rut_sin_dv_pero_sin_escribir(monkeypat
         )
     assert r["motivo"] == "cuenta_no_verificable"
     buscar.assert_called_once()
+
+
+def test_rut_con_separadores_adicionales():
+    from copy import deepcopy
+    from services.retell_validacion import preparar_cotizacion_desde_llamada_retell
+    from services.sofia.busqueda_clientes_produccion import normalizar_rut
+    from services.sofia.cotizaciones_sandbox import (
+        preparar_borrador_cotizacion_sandbox,
+        preparar_registros_cotizacion_sandbox,
+    )
+
+    for rut in ("76-102-711-5", "76102711-5", "76.102.711-5"):
+        llamada = deepcopy(CALL)
+        llamada["call_analysis"]["custom_analysis_data"]["rut_cliente"] = rut
+
+        assert normalizar_rut(rut) == "76102711-5"
+
+        for flexible in (False, True):
+            r = preparar_cotizacion_desde_llamada_retell(
+                llamada, permitir_rut_ficticio=flexible)
+            assert r["lista"]
+            assert r["cotizacion"]["rut"] == "76102711-5"
+
+            borrador = preparar_borrador_cotizacion_sandbox(
+                llamada, permitir_rut_ficticio=flexible)
+            registros = preparar_registros_cotizacion_sandbox(borrador)
+            assert registros["estado"] == "registros_preparados"
+            assert registros["cuenta"]["Billing_Code"] == "76102711-5"
+
+
+def test_normalizacion_no_acepta_rut_malformado():
+    from services.retell_validadores import normalizar_formato_rut
+
+    for rut in ("ABC", "", None, "123-5", "76102711--5",
+                "76102711-X", "76102711-55"):
+        assert normalizar_formato_rut(rut) is None

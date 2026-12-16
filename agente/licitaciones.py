@@ -329,6 +329,75 @@ def buscar_cliente(empresa, pistas=()):
     return cliente_por_definir(), "Por Definir"
 
 
+def normalizar_rut(texto):
+    """'96.843.140-4' / '96843140-4' / '968431404' -> '96843140-4' ('' si no parece RUT)."""
+    t = re.sub(r"[^0-9kK]", "", str(texto or "")).upper()
+    if len(t) < 7 or not t[:-1].isdigit():
+        return ""
+    return f"{t[:-1]}-{t[-1]}"
+
+
+PATRON_RUT = re.compile(r"\b\d{1,2}\.?\d{3}\.?\d{3}-[\dkK]\b")
+
+
+def buscar_cliente_por_rut(rut):
+    """
+    (id, nombre) del cliente de Creator con ese RUT en "Código de facturación", o None.
+    El RUT puede estar guardado con o sin puntos: se busca por el número y se valida completo.
+    """
+    rut_n = normalizar_rut(rut)
+    if not rut_n:
+        return None
+    campo = os.getenv("CREATOR_CAMPO_RUT_CLIENTE", "C_digo_de_facturaci_n")
+    cuerpo = rut_n.split("-")[0]
+    con_puntos = f"{int(cuerpo):,}".replace(",", ".")
+    criterio = f'({campo}.contains("{cuerpo}") || {campo}.contains("{con_puntos}"))'
+    try:
+        status, datos = _creator("GET", f"report/{os.getenv('CREATOR_REPORT_CLIENTES', 'Clientes_Report')}",
+                                 params={"criteria": criterio})
+    except Exception as e:
+        log(f"no se pudo buscar el cliente por RUT {rut_n}: {e}")
+        return None
+    if status != 200 or datos.get("code") not in (None, 3000):
+        if datos.get("code") not in (3100, 9280):
+            log(f"no se pudo buscar el cliente por RUT {rut_n} ({status}): {str(datos)[:200]}")
+        return None
+    for f in datos.get("data") or []:
+        if normalizar_rut(_valor(f.get(campo))) == rut_n:
+            return f.get("ID"), f.get("Nombre_de_Cuenta") or rut_n
+    return None
+
+
+def cliente_a_cotizar(analisis, m):
+    """
+    Cuando el comprador pide cotizar a OTRA razón social (ej. Komatsu -> "Distribuidora Cummins Chile S.A.
+    RUT 96.843.140-4"): (id, nombre, aviso). Se busca primero por RUT y luego por nombre.
+    (None, None, "") si el correo no pide otra razón social.
+    """
+    empresa = (analisis.get("empresa_a_cotizar") or "").strip()
+    rut = normalizar_rut(analisis.get("rut_a_cotizar"))
+    if not rut and empresa:
+        # Respaldo: un RUT escrito cerca del nombre de la empresa en el cuerpo
+        cuerpo = m.get("cuerpo") or ""
+        pos = cuerpo.lower().find(empresa.lower()[:20])
+        zona = cuerpo[pos:pos + 200] if pos >= 0 else ""
+        encontrado = PATRON_RUT.search(zona)
+        rut = normalizar_rut(encontrado.group(0)) if encontrado else ""
+    if not empresa and not rut:
+        return None, None, ""
+    if rut:
+        por_rut = buscar_cliente_por_rut(rut)
+        if por_rut:
+            return por_rut[0], por_rut[1], ""
+    if empresa:
+        cid, nombre = buscar_cliente(empresa)
+        if nombre != "Por Definir" and _parecido(_normalizar(empresa), _normalizar(nombre)) >= 0.8:
+            return cid, nombre, (f"se pide cotizar a '{empresa}' (RUT {rut}): el RUT no está en Creator, "
+                                 f"se usó el cliente '{nombre}' por nombre" if rut else "")
+    return None, None, (f"se pide cotizar a '{empresa or 'otra empresa'}' (RUT {rut or 'no indicado'}), "
+                        f"pero no existe en Clientes de Creator: créalo y cambia la cuenta")
+
+
 # Clientes fijos por dominio del correo: si el remitente (o el contacto del correo reenviado)
 # es de ese dominio, la cuenta es siempre ese cliente, sin buscar por parecido.
 # CLIENTES_POR_DOMINIO="tgn.cl=TERMINAL GRANELES DEL NORTE S.A.;otro.cl=OTRO CLIENTE" reemplaza la lista.
@@ -1782,8 +1851,13 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
 
     fijo = cliente_por_dominio(m.get("remitente"), analisis.get("contacto_correo"),
                                *re.findall(r"[\w.+-]+@[\w.-]+", m.get("cuerpo") or "")[:20])
+    otro_id, otro_nombre, aviso_otro = (None, None, "") if portal == "Codelco" else cliente_a_cotizar(analisis, m)
     if portal == "Codelco":
         cliente_id, cliente_nombre = cliente_codelco()
+    elif otro_id:
+        # El comprador pide cotizar a otra razón social (ej. Komatsu -> Distribuidora Cummins)
+        cliente_id, cliente_nombre = otro_id, otro_nombre
+        log(f"{id_proceso}: se cotiza a '{otro_nombre}' (pedido por {empresa or 'el comprador'})")
     elif fijo:
         cliente_id, cliente_nombre = fijo
     else:
@@ -1791,6 +1865,8 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
             empresa, pistas_cliente(empresa, analisis.get("contacto_correo"), m.get("remitente")))
 
     avisos = []
+    if aviso_otro:
+        avisos.append(aviso_otro)
     if cliente_nombre == "Por Definir":
         avisos.append(f"cliente '{empresa}' no encontrado en Creator: se asignó 'Por Definir'")
     if plazo_txt:

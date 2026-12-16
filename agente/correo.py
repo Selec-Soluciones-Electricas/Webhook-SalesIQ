@@ -811,6 +811,8 @@ HERRAMIENTA_ANALISIS = {
             "plataforma": {"type": "string", "description": "Wherex, Senegocia, SAP Ariba, correo directo, etc."},
             "id_proceso": {"type": "string", "description": "ID de la licitación, cotización o evento. ENAMI: el \"N.º de petición de Oferta\" tal como aparece (ej. 10028359); algunos empiezan con M (ej. M10028359): conserva la M"},
             "empresa_compradora": {"type": "string", "description": "Razón social completa del comprador, tal como aparece en el correo o la firma (ej. Komatsu Cummins Chile Ltda.)"},
+            "empresa_a_cotizar": {"type": "string", "description": "Solo si el correo pide cotizar o facturar a OTRA razón social distinta del comprador (ej. Komatsu escribe \"cotización ... para Distribuidora Cummins Chile S.A. RUT 96.843.140-4\"): esa razón social. Vacío si la cotización es para el mismo comprador"},
+            "rut_a_cotizar": {"type": "string", "description": "RUT de esa otra razón social tal como aparece (ej. 96.843.140-4). Vacío si no aparece"},
             "contacto_nombre": {"type": "string", "description": "Nombre completo de la persona que pide la cotización, sin cargo: la firma del correo o, en SAP Ariba (Codelco), el comprador que aparece en el \"De:\" o en el cuerpo. Vacío si no aparece ninguna persona"},
             "contacto_correo": {"type": "string", "description": "Correo de esa persona (el del \"De:\", o el remitente original si es un reenvío). Vacío si solo hay correos genéricos de la plataforma (ariba.com, no-reply)"},
             "contacto_telefono": {"type": "string", "description": "Teléfono de esa persona si aparece en la firma y no es un número de ejemplo"},

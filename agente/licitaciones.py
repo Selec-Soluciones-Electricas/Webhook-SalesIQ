@@ -854,6 +854,77 @@ def industria_existente(id_proceso):
     return None
 
 
+def industrias_existentes(id_proceso):
+    """Industrias: TODAS las licitaciones con esta referencia en las Notas (puede haber varias con el
+    mismo número, ej. Komatsu pide distintas posiciones de una misma SP en correos separados)."""
+    criterio = f'(Notas.contains("{_esc(REF_NOTAS)}: {_esc(id_proceso)}"))'
+    try:
+        status, datos = _creator("GET", f"report/{os.getenv('CREATOR_REPORT_LICITACION', 'Licitaci_n_Report')}",
+                                 params={"criteria": criterio})
+    except Exception as e:
+        log(f"no se pudo revisar duplicados de {id_proceso} por Notas: {e}")
+        return []
+    if status == 200 and datos.get("code") in (None, 3000):
+        return [f.get("ID") for f in (datos.get("data") or []) if f.get("ID")]
+    if datos.get("code") not in (3100, 9280):
+        log(f"no se pudo revisar duplicados de {id_proceso} por Notas ({status}): {str(datos)[:200]}")
+    return []
+
+
+_PALABRAS_VACIAS = {"de", "del", "la", "el", "los", "las", "para", "con", "en", "y", "sku", "comprador", "un", "una"}
+
+
+def _tokens(texto):
+    """Palabras normalizadas (sin tildes, minúsculas, solo letras/números) de 2 o más caracteres."""
+    n = unicodedata.normalize("NFKD", str(texto or ""))
+    n = "".join(c for c in n if not unicodedata.combining(c)).lower()
+    return {t for t in re.findall(r"[a-z0-9]+", n) if len(t) >= 2 and t not in _PALABRAS_VACIAS}
+
+
+def productos_de_licitacion(lic_id):
+    """Lista de conjuntos de palabras (descripción + N° de parte) de cada producto, o None si no se pudo leer."""
+    reporte = os.getenv("CREATOR_REPORT_LICITACION", "Licitaci_n_Report")
+    try:
+        status, datos = _creator("GET", f"report/{reporte}/{lic_id}")
+    except Exception as e:
+        log(f"no se pudieron leer los productos de la licitación {lic_id}: {e}")
+        return None
+    registro = datos.get("data") if status == 200 else None
+    filas = registro.get("Listado_de_productos") if isinstance(registro, dict) else None
+    if not isinstance(filas, list):
+        return None
+    productos = []
+    for f in filas:
+        if isinstance(f, dict):
+            texto = " ".join(str(_valor(f.get(c)) or "") for c in ("Descripcion", "Numero_de_parte", "display_value"))
+        else:
+            texto = str(f)
+        productos.append(_tokens(texto))
+    return productos
+
+
+def mismos_productos(existentes, items):
+    """
+    ¿Los productos del correo son los de una licitación ya creada?
+    Un ítem coincide si comparte al menos el 60 % de sus palabras con algún producto existente
+    (descripción + N° de parte). Se considera la misma solicitud si coincide la mitad o más de los ítems.
+    """
+    if not items:
+        return True
+    if not existentes:
+        return False
+    coinciden = 0
+    for it in items:
+        nuevo = _tokens(f"{it.get('descripcion') or ''} {it.get('numero_parte') or ''} {it.get('codigo') or ''}")
+        if not nuevo:
+            continue
+        for ex in existentes:
+            if ex and len(nuevo & ex) / len(nuevo | ex) >= float(os.getenv("DUPLICADO_SIMILITUD", "0.6")):
+                coinciden += 1
+                break
+    return coinciden * 2 >= len(items)
+
+
 def cliente_codelco():
     """Codelco: la cuenta es siempre CODELCO (el cliente de Creator más parecido a ese nombre)."""
     return buscar_cliente(os.getenv("CREATOR_CLIENTE_CODELCO", "CODELCO"))
@@ -1686,8 +1757,21 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
         existente = licitacion_existente(clave)
         if existente:
             break
-    if not existente and portal == "Industrias":
-        existente = industria_existente(id_proceso)
+    if portal == "Industrias":
+        # Industrias: el mismo número puede traer productos distintos (ej. Komatsu "SP 12363842 pos 10" y
+        # luego "pos 20 y 30"). Solo es duplicado si alguna licitación con ese número tiene los mismos productos.
+        candidatos = list(dict.fromkeys(([existente] if existente else []) + industrias_existentes(id_proceso)))
+        existente = None
+        for cand in candidatos:
+            productos_ex = productos_de_licitacion(cand)
+            if productos_ex is None:
+                log(f"{id_proceso}: no se pudieron leer los productos de la licitación {cand}: se trata como duplicado")
+            if productos_ex is None or mismos_productos(productos_ex, items):
+                existente = cand  # mismos productos (o no se pudo comparar): se trata como duplicado
+                break
+        if candidatos and not existente:
+            log(f"{id_proceso}: ya hay {len(candidatos)} licitación(es) con este número pero con otros productos: "
+                f"se crea una nueva")
     if existente:
         # Invitación repetida con otra fecha de cierre: se actualiza la fecha (y queda la nota)
         if (os.getenv("MODIFICAR_DESDE_INVITACION", "on").lower() == "on" and analisis.get("fecha_cierre")

@@ -821,7 +821,7 @@ HERRAMIENTA_ANALISIS = {
             "resumen_productos": {"type": "string", "description": "Qué solicitan, en 2 a 6 palabras, solo los tipos de producto (ej. \"Cables y terminales\", \"Luminarias LED\"). Sin cantidades, marcas ni códigos"},
             "categoria": {"type": "string"},
             "fecha_inicio": {"type": "string", "description": "DD-MM-AAAA HH:MM, si existe"},
-            "fecha_cierre": {"type": "string", "description": "DD-MM-AAAA HH:MM, si existe"},
+            "fecha_cierre": {"type": "string", "description": "Fecha límite para ENVIAR la cotización u oferta, en formato DD-MM-AAAA HH:MM (o DD-MM-AAAA si no indica hora). Búscala en el cuerpo Y en los PDF adjuntos: ej. \"FECHA MAXIMA DE RECEPCION COTIZACIONES: 23.12.2026 HASTA LAS 11:00 HRS\" -> 23-12-2026 11:00; también \"plazo de presentación\", \"fecha de cierre\", \"recepción de ofertas hasta\". NO es la fecha de envío del correo ni la fecha o plazo de ENTREGA de los productos. Vacío si no aparece"},
             "lugar_entrega": {"type": "string", "description": "Ciudad o comuna de entrega/despacho, si aparece (ej. Puerto Montt)"},
             "items": {
                 "type": "array",

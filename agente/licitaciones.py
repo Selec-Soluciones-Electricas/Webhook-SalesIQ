@@ -57,8 +57,8 @@ Variables de entorno:
   ASIGNACION_MUCHOS_PRODUCTOS=15  ASIGNADO_MUCHOS_PRODUCTOS=Luis Hurtado
       (licitaciones con 15 productos o más se asignan a esa persona, en cualquier portal; 0 = desactivado)
   LUGAR_ENTREGA_DEFECTO=Santiago
-  FECHA_INDUSTRIAS=on  (ENAMI/Komatsu/Corrupac/TGN: fecha límite = llegada del correo + 24/48/72 h hábiles
-      según 0-5 / 6-10 / 11+ productos; off = usar la fecha del correo)
+  FECHA_INDUSTRIAS=on  (ENAMI/Komatsu/Corrupac/TGN: si el correo o el PDF trae fecha límite se usa esa;
+      si no, llegada del correo + PLAZO_INDUSTRIAS_HORAS (24) h hábiles; off = solo la fecha del correo)
   FECHA_DEL_CORREO_REMITENTES=coupahost.com  (Industrias que sí usan la fecha del correo, ej. Glencore por Coupa)
   MODIFICAR_DESDE_INVITACION=on  (si llega otra vez una invitación con otra fecha de cierre, se actualiza;
       ver "MODIFICACIONES DE UNA LICITACIÓN YA CREADA". Requiere el scope ZohoCreator.report.UPDATE)
@@ -1690,8 +1690,8 @@ def modificar_licitacion(m: dict, analisis: dict) -> dict:
     lic_id = buscar_licitacion(m, analisis)
     if lic_id:
         portal = _portal(analisis.get("plataforma") or "", m.get("remitente", ""))
-        if _usa_plazo_industrias(portal, m):
-            # Industrias: la fecha límite es la calculada (24/48/72 h); el correo solo deja la nota
+        if _usa_plazo_industrias(portal, m) and not fecha_limite_del_correo(analisis):
+            # Industrias sin fecha en el correo: se mantiene la fecha límite actual; el correo solo deja la nota
             return aplicar_modificacion(lic_id, m, {**analisis, "fecha_cierre": ""})
         return aplicar_modificacion(lic_id, m, analisis)
     resultado = crear_licitacion(m, {**analisis, "tipo": "invitacion_licitacion"})
@@ -1703,9 +1703,9 @@ def modificar_licitacion(m: dict, analisis: dict) -> dict:
 # =========================================================
 # FECHA LÍMITE DE INDUSTRIAS (ENAMI, KOMATSU, CORRUPAC, TGN)
 # =========================================================
-# Definido con el equipo: estos clientes no traen fecha límite (o no se usa la que traen).
-# Se calcula desde que llegó el correo, en horas HÁBILES (sin sábados ni domingos), según
-# la cantidad de productos: 0-5 -> 24 h, 6-10 -> 48 h, 11 o más -> 72 h.
+# Si el correo o el PDF trae la fecha límite (ej. ENAMI "FECHA MAXIMA DE RECEPCION COTIZACIONES"),
+# se usa esa. Si no la trae, o ya pasó, se calcula desde que llegó el correo: 24 h HÁBILES
+# (sin sábados ni domingos). PLAZO_INDUSTRIAS_HORAS=escalonado vuelve a 24/48/72 h por productos.
 # FECHA_INDUSTRIAS=off vuelve a usar la fecha del correo.
 
 def _llegada_chile(m):
@@ -1727,9 +1727,33 @@ def _sumar_dias_habiles(desde, dias):
 
 
 def plazo_industrias(m, n_productos):
-    """(fecha límite, horas) para Industrias según la cantidad de productos."""
-    horas = 24 if n_productos <= 5 else 48 if n_productos <= 10 else 72
+    """
+    (fecha límite, horas) para Industrias cuando el correo NO trae fecha límite:
+    24 h hábiles desde la llegada del correo (PLAZO_INDUSTRIAS_HORAS, por defecto 24).
+    PLAZO_INDUSTRIAS_HORAS=escalonado vuelve a la regla anterior: 0-5 -> 24 h, 6-10 -> 48 h, 11+ -> 72 h.
+    """
+    config = os.getenv("PLAZO_INDUSTRIAS_HORAS", "24").strip().lower()
+    if config == "escalonado":
+        horas = 24 if n_productos <= 5 else 48 if n_productos <= 10 else 72
+    else:
+        try:
+            horas = max(24, int(config) // 24 * 24)
+        except ValueError:
+            horas = 24
     return _sumar_dias_habiles(_llegada_chile(m), horas // 24).replace(second=0, microsecond=0), horas
+
+
+def fecha_limite_del_correo(analisis):
+    """
+    Fecha límite que trae el correo o el PDF (campo fecha_cierre del análisis), o None.
+    Si viene solo el día, sin hora, se usa HORA_CIERRE_SIN_HORA (por defecto 18:00).
+    """
+    texto = (analisis.get("fecha_cierre") or "").strip()
+    fecha = _fecha_creator(texto)
+    if fecha and not re.search(r"\d{1,2}:\d{2}", texto):
+        hh, mm = (os.getenv("HORA_CIERRE_SIN_HORA", "18:00").split(":") + ["0"])[:2]
+        fecha = fecha.replace(hour=int(hh), minute=int(mm))
+    return fecha
 
 
 # Remitentes de Industrias que traen su propia fecha de cierre (ej. Glencore por Coupa):
@@ -1801,6 +1825,8 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     portal = _portal(analisis.get("plataforma") or "", m.get("remitente", ""))
     if cierre and cierre < ahora and not _usa_plazo_industrias(portal, m):
         return {"omitida": f"cerrada el {analisis.get('fecha_cierre')}"}
+    # Industrias: si el correo o el PDF trae fecha límite (y no está vencida), se usa esa
+    fecha_correo = fecha_limite_del_correo(analisis) if _usa_plazo_industrias(portal, m) else None
     if portal == "Industrias":
         # ENAMI: el N.º de petición de Oferta es el ID (también para no duplicar por Ref. correo)
         num_enami_id = numero_enami(analisis, m)
@@ -1812,12 +1838,20 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     excluidos = set(analisis.get("items_excluidos") or [])
     items = [it for i, it in enumerate(analisis.get("items") or []) if i not in excluidos]
 
-    # Industrias: la fecha límite se calcula por cantidad de productos (24/48/72 h hábiles)
+    # Industrias: fecha límite del correo/PDF si la trae; si no, 24 h hábiles desde la llegada del correo
     plazo_txt = ""
     if _usa_plazo_industrias(portal, m):
-        cierre, horas = plazo_industrias(m, len(items))
-        plazo_txt = (f"fecha límite calculada: {len(items)} productos -> {horas} h hábiles desde la llegada "
-                     f"del correo ({_llegada_chile(m).strftime('%d-%m-%Y %H:%M')})")
+        if fecha_correo and fecha_correo >= ahora:
+            cierre = fecha_correo
+            plazo_txt = f"fecha límite tomada del correo/PDF: {cierre.strftime('%d-%m-%Y %H:%M')}"
+        else:
+            cierre, horas = plazo_industrias(m, len(items))
+            plazo_txt = (f"el correo no indica fecha límite: se calcularon {horas} h hábiles desde la llegada "
+                         f"({_llegada_chile(m).strftime('%d-%m-%Y %H:%M')})")
+            if fecha_correo:
+                plazo_txt = (f"la fecha límite del correo ({fecha_correo.strftime('%d-%m-%Y %H:%M')}) ya pasó: "
+                             f"se calcularon {horas} h hábiles desde la llegada "
+                             f"({_llegada_chile(m).strftime('%d-%m-%Y %H:%M')})")
 
     # Nombre de Trato según el tipo, y control de duplicados con ese nombre
     nombre, claves = nombre_trato(portal, id_proceso, analisis, items, m)
@@ -1844,7 +1878,7 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     if existente:
         # Invitación repetida con otra fecha de cierre: se actualiza la fecha (y queda la nota)
         if (os.getenv("MODIFICAR_DESDE_INVITACION", "on").lower() == "on" and analisis.get("fecha_cierre")
-                and not _usa_plazo_industrias(portal, m)):
+                and (not _usa_plazo_industrias(portal, m) or (fecha_correo and fecha_correo >= ahora))):
             return aplicar_modificacion(existente, m, analisis, origen="Invitación recibida nuevamente",
                                         solo_si_cambia_fecha=True)
         return {"omitida": "ya existe", "id": existente}

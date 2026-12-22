@@ -972,23 +972,43 @@ def productos_de_licitacion(lic_id):
     return productos
 
 
-def mismos_productos(existentes, items):
+def _codigos(tokens, ignorar=()):
+    """Palabras con forma de código de producto (ej. lr9f5367, 3rv20214, 1234567): letras+números de 5 o más
+    caracteres, o solo números de 6 o más. Se ignoran las que son el número de la solicitud."""
+    ign = {str(i).lower() for i in ignorar if i}
+    return {t for t in tokens
+            if t not in ign and ((len(t) >= 5 and re.search(r"[a-z]", t) and re.search(r"\d", t))
+                                 or (t.isdigit() and len(t) >= 6))}
+
+
+def mismos_productos(existentes, items, ignorar=()):
     """
     ¿Los productos del correo son los de una licitación ya creada?
-    Un ítem coincide si comparte al menos el 60 % de sus palabras con algún producto existente
-    (descripción + N° de parte). Se considera la misma solicitud si coincide la mitad o más de los ítems.
+    Un ítem coincide con un producto existente si:
+      - comparten un código de producto (N° de parte / modelo, ej. LR9F5367), aunque una descripción sea
+        larga y la otra solo el código; o
+      - comparten al menos el 60 % de sus palabras (descripción + N° de parte).
+    Se considera la misma solicitud si coincide la mitad o más de los ítems.
+    `ignorar`: números de la solicitud (no cuentan como código de producto).
     """
     if not items:
         return True
     if not existentes:
         return False
+    umbral = float(os.getenv("DUPLICADO_SIMILITUD", "0.6"))
+    ign = set()
+    for i in ignorar:
+        ign |= _tokens(i)
     coinciden = 0
     for it in items:
         nuevo = _tokens(f"{it.get('descripcion') or ''} {it.get('numero_parte') or ''} {it.get('codigo') or ''}")
         if not nuevo:
             continue
+        cod_nuevo = _codigos(nuevo, ign)
         for ex in existentes:
-            if ex and len(nuevo & ex) / len(nuevo | ex) >= float(os.getenv("DUPLICADO_SIMILITUD", "0.6")):
+            if not ex:
+                continue
+            if (cod_nuevo & _codigos(ex, ign)) or len(nuevo & ex) / len(nuevo | ex) >= umbral:
                 coinciden += 1
                 break
     return coinciden * 2 >= len(items)
@@ -1881,7 +1901,7 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
             productos_ex = productos_de_licitacion(cand)
             if productos_ex is None:
                 log(f"{id_proceso}: no se pudieron leer los productos de la licitación {cand}: se trata como duplicado")
-            if productos_ex is None or mismos_productos(productos_ex, items):
+            if productos_ex is None or mismos_productos(productos_ex, items, ignorar=(id_proceso,)):
                 existente = cand  # mismos productos (o no se pudo comparar): se trata como duplicado
                 break
         if candidatos and not existente:

@@ -170,6 +170,8 @@ def _graph(metodo: str, ruta: str, **kwargs):
     return resp.json() if resp.content else None
 
 
+# Asunto que empieza con RE:/Respuesta: (respuesta), a diferencia de RV:/FW:/Fwd:/Reenviado: (reenvío)
+PATRON_RESPUESTA_INTERNA = re.compile(r"^\s*(re|respuesta|aw|sv)\s*:", re.I)
 MAX_CORREOS_REVISADOS = int(os.getenv("CORREO_MAX_REVISADOS", "500"))
 CAMPOS_MENSAJE = "id,internetMessageId,subject,from,receivedDateTime,hasAttachments"
 
@@ -187,6 +189,12 @@ def preparar_mensaje(m: dict, buzon: str) -> bool:
     if not remitente_permitido(remitente):
         # ¿Es un reenvío de un colega? Se busca el "De:" original en el cuerpo.
         if remitente.split("@")[-1] not in internos:
+            return False
+        # Una RESPUESTA interna (RE:) no es un reenvío: es un colega contestando el hilo
+        # (ej. "RE: solicitud de cotización 537 - Adjunto cotización y ficha técnica").
+        # El cuerpo trae el correo original del cliente citado, pero no es una solicitud nueva.
+        if (os.getenv("CORREO_IGNORAR_RESPUESTAS_INTERNAS", "on").lower() == "on"
+                and PATRON_RESPUESTA_INTERNA.match(m.get("subject") or "")):
             return False
         cuerpo = leer_cuerpo(buzon, m["id"])
         original = remitente_original_reenviado(cuerpo)

@@ -53,6 +53,8 @@ Variables de entorno:
   LICITACION_PROPIETARIO=Agente IA      (opcional, campo "Propietario de negocio": el alias del agente,
       para medir sus licitaciones. Tiene que existir como opción en Creator. Sin la variable,
       el propietario es el mismo que LICITACION_ASIGNADO)
+  PROPIETARIO_POR_PORTAL="Industrias=Carolina Salazar"  (propietario fijo por tipo/portal; tiene prioridad
+      sobre LICITACION_PROPIETARIO. Varios: "Industrias=Carolina Salazar,Codelco=Luis Hurtado". Vacío = desactivado)
   ASIGNACION_POR_TIPO=on  ASIGNACION_INICIALES  ASIGNACION_MAX=60  ASIGNACION_REGLAS (ver abajo)
   ASIGNACION_MUCHOS_PRODUCTOS=15  ASIGNADO_MUCHOS_PRODUCTOS=Luis Hurtado
       (licitaciones con 15 productos o más se asignan a esa persona, en cualquier portal; 0 = desactivado)
@@ -1985,6 +1987,14 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
     # Propietario: un alias del agente (ej. "Agente IA") para medir lo que crea el agente.
     # Sin la variable, queda la persona de LICITACION_ASIGNADO (comportamiento anterior).
     propietario = os.getenv("LICITACION_PROPIETARIO") or os.getenv("LICITACION_ASIGNADO", "Luis Hurtado")
+    # Propietario fijo según el tipo/portal (ej. Industrias → Carolina Salazar).
+    # PROPIETARIO_POR_PORTAL="Industrias=Carolina Salazar,Codelco=Luis Hurtado"  (vacío = desactivado)
+    for par in os.getenv("PROPIETARIO_POR_PORTAL", "Industrias=Carolina Salazar").split(","):
+        tipo, _, persona = par.partition("=")
+        if tipo.strip() and persona.strip() and tipo.strip().lower() == (portal or "").strip().lower():
+            propietario = persona.strip()
+            log(f"{id_proceso}: propietario {propietario} (por ser {portal})")
+            break
 
     datos = {
         "Propietario_de_negocio": propietario,

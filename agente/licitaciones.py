@@ -1827,6 +1827,7 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
         return {"omitida": f"cerrada el {analisis.get('fecha_cierre')}"}
     # Industrias: si el correo o el PDF trae fecha límite (y no está vencida), se usa esa
     fecha_correo = fecha_limite_del_correo(analisis) if _usa_plazo_industrias(portal, m) else None
+    num_enami_id = None
     if portal == "Industrias":
         # ENAMI: el N.º de petición de Oferta es el ID (también para no duplicar por Ref. correo)
         num_enami_id = numero_enami(analisis, m)
@@ -1860,7 +1861,18 @@ def _crear_licitacion(m: dict, analisis: dict) -> dict:
         existente = licitacion_existente(clave)
         if existente:
             break
-    if portal == "Industrias":
+    if portal == "Industrias" and num_enami_id:
+        # ENAMI: el N.º de petición de oferta identifica la solicitud (cada petición tiene su número).
+        # Los recordatorios, copias y reenvíos traen el mismo número: es duplicado aunque la IA haya
+        # descrito los productos distinto. Se busca con y sin la "M" (M13002838 / 13002838).
+        digitos = num_enami_id.lstrip("Mm")
+        if not existente:
+            for variante in dict.fromkeys((num_enami_id, digitos, "M" + digitos)):
+                encontrados = industrias_existentes(variante)
+                if encontrados:
+                    existente = encontrados[0]
+                    break
+    elif portal == "Industrias":
         # Industrias: el mismo número puede traer productos distintos (ej. Komatsu "SP 12363842 pos 10" y
         # luego "pos 20 y 30"). Solo es duplicado si alguna licitación con ese número tiene los mismos productos.
         candidatos = list(dict.fromkeys(([existente] if existente else []) + industrias_existentes(id_proceso)))

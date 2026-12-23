@@ -63,3 +63,76 @@ class WhatsAppSessionManager:
             )
 
         return chat
+
+
+class RetellChatSearch:
+
+    def __init__(self, client, agent_id):
+        self.client = client
+        self.agent_id = agent_id
+
+    def __call__(self, metadata):
+        coincidencias = []
+        vistos = set()
+        cursores = set()
+        cursor = None
+
+        for _ in range(100):
+            payload = {
+                "filter_criteria": {
+                    "agent": [
+                        {"agent_id": self.agent_id}
+                    ]
+                },
+                "limit": 100,
+                "sort_order": "descending",
+            }
+
+            if cursor:
+                payload["pagination_key"] = cursor
+
+            data = self.client.request(
+                "POST", "/v3/list-chats", payload
+            )
+
+            items = data.get("items")
+            has_more = data.get("has_more")
+
+            if not isinstance(items, list) or type(has_more) is not bool:
+                raise SessionRecoveryError("Listado invalido")
+
+            for chat in items:
+                if not isinstance(chat, dict):
+                    raise SessionRecoveryError("Registro invalido")
+
+                chat_id = chat.get("chat_id")
+
+                if not isinstance(chat_id, str) or not chat_id:
+                    raise SessionRecoveryError("Chat ID invalido")
+
+                if chat.get("agent_id") != self.agent_id:
+                    raise SessionRecoveryError("Agente inesperado")
+
+                if chat_id in vistos:
+                    raise SessionRecoveryError("Duplicado en paginacion")
+
+                vistos.add(chat_id)
+
+                datos = chat.get("metadata")
+
+                if isinstance(datos, dict) and all(
+                    datos.get(k) == v for k, v in metadata.items()
+                ):
+                    coincidencias.append(chat)
+
+            if not has_more:
+                return coincidencias
+
+            cursor = data.get("pagination_key")
+
+            if not cursor or cursor in cursores:
+                raise SessionRecoveryError("Paginacion inconclusa")
+
+            cursores.add(cursor)
+
+        raise SessionRecoveryError("Limite de paginacion alcanzado")

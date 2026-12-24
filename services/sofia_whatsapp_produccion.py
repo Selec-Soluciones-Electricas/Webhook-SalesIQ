@@ -13,6 +13,7 @@ import requests
 
 from services.retell_chat_client import RetellChatClient
 from services.sofia_whatsapp_analysis import AGENTE
+from services import sofia_whatsapp_numeracion as numeracion
 from services.sofia_whatsapp_crm import preparar_borradores_crm
 from services.sofia.crm_produccion import obtener_conexion_produccion
 from services.sofia.escritura_clientes_produccion import resolver_clientes_cotizacion_comercial
@@ -56,7 +57,13 @@ def _get(conn, token, path, params):
 
 
 def _registro(conn, token, modulo, rid):
-    r = _get(conn, token, "/" + modulo + "/" + rid, {"fields": FIELDS[modulo]})
+    campos = FIELDS[modulo]
+    if numeracion.activo():
+        ref = numeracion.campo_referencia(modulo)
+        if not ref:
+            return None
+        campos = ",".join(dict.fromkeys(campos.split(",") + [ref]))
+    r = _get(conn, token, "/" + modulo + "/" + rid, {"fields": campos})
     if r.status_code != 200:
         return None
     filas = r.json().get("data")
@@ -126,7 +133,7 @@ def _post(post, token, path, payload, *, correo=False):
     return filas[0]
 
 
-def _verificar(fila, item, esperado=None):
+def _verificar(fila, item, esperado=None, *, conn=None, token=None):
     modulo = item["modulo"]
     if not fila or fila.get(KEYS[modulo]) != item["clave_solicitud"]:
         return False
@@ -137,9 +144,17 @@ def _verificar(fila, item, esperado=None):
             return False
         if any(not ident((fila.get(n) or {}).get("id")) for n in ("Account_Name", "Contact_Name")):
             return False
-    elif (fila.get("Case_Origin") != "WhatsApp" or
-          fila.get("Subject") != item["campos"]["Subject"]):
+    elif fila.get("Case_Origin") != "WhatsApp":
         return False
+    elif not numeracion.activo() and fila.get("Subject") != item["campos"]["Subject"]:
+        return False
+    if numeracion.activo():
+        if not conn or not numeracion.verificar(item["tipo"], fila, conn, token):
+            return False
+        titulo = "Deal_Name" if modulo == "Deals" else "Subject"
+        if esperado and (fila.get(titulo) != esperado.get(titulo) or
+                str(fila.get(numeracion.campo_referencia(modulo))) != str(esperado.get(numeracion.campo_referencia(modulo)))):
+            return False
     if esperado:
         for n in ("Owner", "Asignado_a", "Account_Name", "Contact_Name"):
             if n in esperado and (fila.get(n) or {}).get("id") != esperado[n]["id"]:
@@ -171,7 +186,8 @@ def _correo(item, fila, token, post, creator):
     detalle += "<pre>" + escape(str(fila.get("Description") or "")[:15000]) + "</pre>"
     payload = {"from": {"email": remitente, "user_name": "Sofia - SELEC"},
                "to": destinos[:1], "subject": ("[PRUEBA] " if item["prueba"] else "") +
-               "[SOFIA WHATSAPP] " + item["tipo"], "content": detalle, "mail_format": "html"}
+               "[SOFIA WHATSAPP] " + (fila.get("Deal_Name" if modulo == "Deals" else "Subject")
+                   if numeracion.activo() else item["tipo"]), "content": detalle, "mail_format": "html"}
     if not item["prueba"] and destinos[1:]:
         payload["cc"] = destinos[1:]
     try:
@@ -215,7 +231,7 @@ def _procesar_item(item, conn, token, post, *, crear):
             return estado("conflicto_entre_modulos")
         rid = encontrados[modulo]
         fila = _registro(conn, token, modulo, rid)
-        if not _verificar(fila, item):
+        if not _verificar(fila, item, conn=conn, token=token):
             return estado("registro_existente_no_verificado")
         return {"estado": "ya_registrado", "id": rid,
                 "creator": _creator(item, rid, token, conn, recuperar=True),
@@ -224,6 +240,17 @@ def _procesar_item(item, conn, token, post, *, crear):
         return estado("ausente_sin_autorizacion_de_alta", "revision")
     if clave in _INTENTOS:
         return estado("alta_ya_intentada_revision_manual", "revision")
+    if not item["prueba"] and not numeracion.activo():
+        return estado("numeracion_whatsapp_no_habilitada")
+
+    def numerar(payload):
+        if not numeracion.activo():
+            return True
+        campos = numeracion.siguiente(item["tipo"], conn, token, payload)
+        if not campos:
+            return False
+        payload.update(campos)
+        return True
 
     if modulo == "Deals":
         cfg = _configuracion()
@@ -246,6 +273,8 @@ def _procesar_item(item, conn, token, post, *, crear):
                        ).isoformat(timespec="seconds"))
         if item["prueba"]:
             payload["Deal_Name"] = "[PRUEBA] " + payload["Deal_Name"]
+        if not numerar(payload):
+            return estado("numeracion_whatsapp_no_disponible")
         if not _preflight(conn, token, modulo, payload):
             return estado("metadatos_whatsapp_no_listos")
 
@@ -272,6 +301,8 @@ def _procesar_item(item, conn, token, post, *, crear):
         if not ident(owner):
             return estado("responsable_no_configurado")
         payload = dict(item["campos"], Owner={"id": owner})
+        if not numerar(payload):
+            return estado("numeracion_whatsapp_no_disponible")
         if not _preflight(conn, token, modulo, payload):
             return estado("metadatos_whatsapp_no_listos")
 
@@ -285,7 +316,7 @@ def _procesar_item(item, conn, token, post, *, crear):
         if not ident(rid):
             return estado("alta_no_confirmada", "resultado_incierto")
         fila = _registro(conn, token, modulo, rid)
-        if not _verificar(fila, item, payload):
+        if not _verificar(fila, item, payload, conn=conn, token=token):
             return estado("alta_no_verificada", "resultado_incierto")
     except Exception:
         return estado("alta_no_confirmada", "resultado_incierto")

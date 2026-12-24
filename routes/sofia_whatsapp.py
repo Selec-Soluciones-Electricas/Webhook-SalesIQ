@@ -106,3 +106,41 @@ def cron_whatsapp_recovery():
     from services.sofia_whatsapp_recovery import recuperar_whatsapp
     resultado = recuperar_whatsapp(autorizar=True)
     return jsonify(resultado), 409 if resultado["estado"] == "bloqueado" else 200
+
+
+@bp.post("/sofia/whatsapp/end")
+def finalizar_whatsapp():
+    """Contrato normalizado del workflow conversation.completed de SalesIQ."""
+    import re
+    if not all(os.getenv(n, "").strip().lower() == "true" for n in
+               ("SOFIA_WHATSAPP_ENABLED", "SOFIA_WHATSAPP_END_ENABLED")):
+        return jsonify({"error": "desactivado"}), 503
+    token = os.getenv("SOFIA_WHATSAPP_TOKEN", "")
+    recibido = request.headers.get("Authorization", "")
+    if len(token) < 32 or not hmac.compare_digest(
+            recibido.encode(), ("Bearer " + token).encode()):
+        return jsonify({"error": "no_autorizado"}), 401
+    if not request.content_length or request.content_length > 4096:
+        return jsonify({"error": "payload_invalido"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "payload_invalido"}), 400
+    if (data.get("event") != "conversation.completed"
+            or data.get("channel") != "whatsapp" or data.get("status") != "Closed"):
+        return jsonify({"error": "evento_no_autorizado"}), 400
+    conv = data.get("conversation_id")
+    permitido = os.getenv("SOFIA_WHATSAPP_PILOT_CONVERSATION_ID", "")
+    if not permitido or conv != permitido:
+        return jsonify({"error": "fuera_del_piloto"}), 403
+    corte = os.getenv("SOFIA_WHATSAPP_CRM_START_MS", "").strip()
+    fin = data.get("end_timestamp")
+    if not re.fullmatch(r"[0-9]{13}", corte) or type(fin) is not int or not 10**12 <= fin < 10**13:
+        return jsonify({"error": "fecha_invalida"}), 400
+    try:
+        r = obtener_motor().finalizar(
+            conv, fin, int(corte),
+            os.getenv("SOFIA_WHATSAPP_CRM_ALLOWED_CHAT_ID", "").strip())
+    except Exception:
+        return jsonify({"error": "cierre_no_confirmado"}), 409
+    # El análisis es asíncrono: no ejecutar CRM ni correo en este handler.
+    return jsonify(r), 200 if r["estado"] == "finalizado" else 409

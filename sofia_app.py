@@ -17,7 +17,10 @@ app = Flask(__name__)
 app.register_blueprint(retell_bp)
 
 # Funciones de Sofía.
-app.register_blueprint(sofia_funciones_bp)\n\nfrom routes.sofia_whatsapp import bp as whatsapp_bp\napp.register_blueprint(whatsapp_bp)
+app.register_blueprint(sofia_funciones_bp)
+
+from routes.sofia_whatsapp import bp as whatsapp_bp
+app.register_blueprint(whatsapp_bp)
 
 # Cron independiente de Sofía.
 # Las escrituras CRM permanecen desactivadas.

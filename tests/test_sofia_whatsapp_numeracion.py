@@ -162,3 +162,80 @@ class TestNumeracion(unittest.TestCase):
                                    conexion=crm.conn(), http_post=crm.post)
         self.assertEqual(r["resultados"][0]["motivo"], "numeracion_whatsapp_no_disponible")
         crm.post.assert_not_called()
+
+    def test_intento_namespace_y_consulta_previa(self):
+        os.environ["SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD"] = n.CAMPO_INTENTO
+        c = conn(meta(n.CAMPO_INTENTO, "text"), resp(204), resp(204), resp(204), resp(204))
+        r = n.siguiente("cotizacion", c, "fake", {"Retell_Call_ID": "wa_prueba"})
+        self.assertEqual(r, {"Deal_Name": "5000 - Cotización WhatsApp",
+                             n.CAMPO_INTENTO: "SOFIA-WA-5000"})
+        consultas = [call.kwargs.get("params", {}).get("criteria")
+                     for call in c["http_get"].call_args_list]
+        self.assertIn("(ID_Intento_Cotizaci_n:starts_with:SOFIA-WA-)", consultas)
+        self.assertIn("(ID_Intento_Cotizaci_n:equals:SOFIA-WA-5000)", consultas)
+
+    def test_intento_persistido_con_titulo_editado(self):
+        os.environ["SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD"] = n.CAMPO_INTENTO
+        r = n.siguiente("cotizacion", conn(meta(n.CAMPO_INTENTO, "text"), resp(204),
+             page({"id": "123", "Deal_Name": "Editado", n.CAMPO_INTENTO: "sofia-wa-5012"}),
+             page({"id": "456", "Deal_Name": "Negocio externo", n.CAMPO_INTENTO: "5999"}),
+             resp(204)), "fake", {})
+        self.assertEqual(r[n.CAMPO_INTENTO], "SOFIA-WA-5013")
+
+    def test_intento_no_numerico_ni_sin_unicidad(self):
+        os.environ["SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD"] = n.CAMPO_INTENTO
+        self.assertIsNone(n.siguiente("cotizacion", conn(meta(n.CAMPO_INTENTO)), "fake", {}))
+        self.assertIsNone(n.siguiente("cotizacion", conn(meta(n.CAMPO_INTENTO, "text", False)), "fake", {}))
+
+    def test_intento_colision_no_recicla(self):
+        os.environ["SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD"] = n.CAMPO_INTENTO
+        c = conn(meta(n.CAMPO_INTENTO, "text"), resp(204), resp(204), resp(204),
+                 page({"id": "123", "Deal_Name": "Editado", n.CAMPO_INTENTO: "sofia-wa-5000"}),
+                 resp(204))
+        self.assertEqual(n.siguiente("cotizacion", c, "fake", {})[n.CAMPO_INTENTO], "SOFIA-WA-5001")
+
+    def test_intento_recuperacion_verifica_referencia(self):
+        os.environ["SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD"] = n.CAMPO_INTENTO
+        fila = {"Deal_Name": "5000 - Cotización WhatsApp", n.CAMPO_INTENTO: "SOFIA-WA-5000"}
+        self.assertTrue(n.verificar("cotizacion", fila, conn(meta(n.CAMPO_INTENTO, "text")), "fake"))
+        self.assertFalse(n.verificar("cotizacion", dict(fila, **{n.CAMPO_INTENTO: "5000"}),
+                                     conn(meta(n.CAMPO_INTENTO, "text")), "fake"))
+
+    def test_negocio_numerado_referencia_y_clave_tecnica_distintas(self):
+        from test_sofia_whatsapp_produccion import ENV, FakeCRM, chat
+        from services.sofia_whatsapp_produccion import procesar_whatsapp, _INTENTOS
+        crm = FakeCRM()
+        original = crm._get
+        def read(url, **kw):
+            if url.endswith("/settings/fields"):
+                return meta(n.CAMPO_INTENTO, "text")
+            if url.endswith("/Deals"):
+                return resp(204)
+            return original(url, **kw)
+        crm.get.side_effect = read
+        client = Mock()
+        client.get_chat.return_value = chat(True)
+        env = dict(ENV, SOFIA_WHATSAPP_NUMBERING_ENABLED="true",
+                   SOFIA_WHATSAPP_DEAL_REFERENCE_FIELD=n.CAMPO_INTENTO,
+                   SOFIA_WHATSAPP_CRM_APPROVED_PLAN="cotizacion",
+                   SOFIA_PROD_COMMERCIAL_PATRICIO_ID="4358923000098163001")
+        _INTENTOS.clear()
+        self.addCleanup(_INTENTOS.clear)
+        with patch.dict(os.environ, env, clear=True), \
+             patch("services.sofia_whatsapp_produccion._preflight", return_value=True), \
+             patch("services.sofia_whatsapp_produccion._configuracion", return_value={"estado": "autorizado", "dias": 7}), \
+             patch("services.sofia_whatsapp_produccion.diagnosticar_campos_comerciales", return_value={"estado": "listo"}), \
+             patch("services.sofia_whatsapp_produccion.resolver_clientes_cotizacion_comercial", return_value={"estado": "resueltos", "account_id": "100", "contact_id": "200"}):
+            primera = procesar_whatsapp(autorizar=True, permitir_alta=True, cliente=client,
+                                         conexion=crm.conn(), http_post=crm.post)
+            self.assertEqual(primera["resultados"][0]["estado"], "creado")
+            payload = crm.post.call_args_list[0].kwargs["json"]["data"][0]
+            self.assertEqual(payload["Deal_Name"], "5000 - Cotización WhatsApp")
+            self.assertEqual(payload[n.CAMPO_INTENTO], "SOFIA-WA-5000")
+            self.assertRegex(payload["Retell_Call_ID"], r"^wa_[0-9a-f]{64}$")
+            _INTENTOS.clear()
+            n._reservados.clear()
+            segunda = procesar_whatsapp(autorizar=True, permitir_alta=True, cliente=client,
+                                         conexion=crm.conn(), http_post=crm.post)
+            self.assertEqual(segunda["resultados"][0]["estado"], "ya_registrado")
+            self.assertEqual(crm.post.call_count, 2)

@@ -10,6 +10,8 @@ from threading import RLock
 from services.sofia.metadatos_comerciales import _unico
 
 BASE = "https://www.zohoapis.com/crm/v8"
+CAMPO_INTENTO = "ID_Intento_Cotizaci_n"
+PREFIJO_INTENTO = "SOFIA-WA-"
 SERIES = {
     "cotizacion": (5000, "Deals", "Deal_Name", "Cotización WhatsApp"),
     "postventa": (6000, "Cases", "Subject", "Postventa WhatsApp"),
@@ -73,7 +75,14 @@ def configuracion(tipo, conn, token, payload=None):
     if not _unico(f) or (f.get("operation_type") or {}).get("api_create") is not True:
         return None
     tipo_dato = f.get("data_type")
-    if ref == titulo:
+    if ref == CAMPO_INTENTO:
+        # Campo compartido: solo referencias de texto con namespace exclusivo.
+        if modulo != "Deals" or tipo_dato != "text":
+            return None
+        longitud = f.get("length")
+        if isinstance(longitud, int) and longitud < len(PREFIJO_INTENTO) + 4:
+            return None
+    elif ref == titulo:
         if tipo_dato not in ("text", "textarea"):
             return None
     elif tipo_dato not in ("text", "integer", "long", "bigint"):
@@ -82,6 +91,8 @@ def configuracion(tipo, conn, token, payload=None):
 
 
 def valor_referencia(cfg, titulo, nombre, numero):
+    if cfg["campo"] == CAMPO_INTENTO:
+        return PREFIJO_INTENTO + str(numero)
     if cfg["campo"] == titulo:
         return nombre
     return str(numero) if cfg["tipo_dato"] == "text" else numero
@@ -123,7 +134,12 @@ def siguiente(tipo, conn, token, payload):
                     nums = set()
                     if m:
                         nums.add(int(m[1]))
-                    if ref != titulo and str(fila.get(ref, "")).isdigit():
+                    if ref == CAMPO_INTENTO:
+                        pref = re.fullmatch(re.escape(PREFIJO_INTENTO) + r"([0-9]{4})",
+                                            str(fila.get(ref) or ""), re.IGNORECASE)
+                        if pref:
+                            nums.add(int(pref[1]))
+                    elif ref != titulo and str(fila.get(ref, "")).isdigit():
                         nums.add(int(fila[ref]))
                     for n in nums:
                         if inicio <= n < inicio + 1000:
@@ -133,17 +149,22 @@ def siguiente(tipo, conn, token, payload):
                             vistos[n] = rid
                 return info["more_records"]
 
-            for pagina in range(1, 11):
-                r = _get(conn, token, "/" + modulo + "/search", {
-                    "criteria": f"({titulo}:starts_with:{inicio // 1000})",
-                    "fields": campos, "per_page": 200, "page": pagina,
-                })
-                if pagina > 1 and r.status_code == 204:
+            criterios = [f"({titulo}:starts_with:{inicio // 1000})"]
+            if ref == CAMPO_INTENTO:
+                # Buscar todas las referencias propias, incluso con títulos editados.
+                criterios.append(f"({ref}:starts_with:{PREFIJO_INTENTO})")
+            for criterio in criterios:
+                for pagina in range(1, 11):
+                    r = _get(conn, token, "/" + modulo + "/search", {
+                        "criteria": criterio,
+                        "fields": campos, "per_page": 200, "page": pagina,
+                    })
+                    if pagina > 1 and r.status_code == 204:
+                        return None
+                    if not leer(r):
+                        break
+                else:
                     return None
-                if not leer(r):
-                    break
-            else:
-                return None
             leer(_get(conn, token, "/" + modulo, {
                 "fields": campos, "sort_by": "Created_Time", "sort_order": "desc", "per_page": 200,
             }))
@@ -164,7 +185,13 @@ def siguiente(tipo, conn, token, payload):
                 if leer(r):
                     return None
                 filas = r.json()["data"]
-                if len(filas) != 1 or str(filas[0].get(ref)) != str(valor):
+                if len(filas) != 1:
+                    return None
+                actual = str(filas[0].get(ref))
+                if ref == CAMPO_INTENTO:
+                    if actual.casefold() != str(valor).casefold():
+                        return None
+                elif actual != str(valor):
                     return None
                 n += 1
             return None

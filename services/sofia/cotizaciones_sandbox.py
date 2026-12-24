@@ -354,7 +354,21 @@ def preparar_registros_cotizacion_sandbox(
     contacto = borrador.get("contacto") or {}
     negocio = borrador.get("negocio") or {}
     productos = borrador.get("productos") or []
-    call_id = borrador.get("call_id")
+    whatsapp = borrador.get("canal") == "WhatsApp"
+    if whatsapp:
+        import hashlib
+        chat_id = borrador.get("chat_id")
+        call_id = borrador.get("clave_solicitud")
+        if (
+            not isinstance(chat_id, str)
+            or not re.fullmatch(r"chat_[A-Za-z0-9_-]{1,123}", chat_id)
+            or call_id != "wa_" + hashlib.sha256(
+                (chat_id + "|cotizacion").encode()
+            ).hexdigest()
+        ):
+            return {"estado": "bloqueado", "motivo": "clave_whatsapp_invalida"}
+    else:
+        call_id = borrador.get("call_id")
 
     empresa = str(cuenta.get("empresa") or "").strip()
     from services.retell_validadores import normalizar_formato_rut
@@ -382,14 +396,14 @@ def preparar_registros_cotizacion_sandbox(
     primer_nombre = " ".join(partes_nombre[:-1])
 
     descripcion = [
-        "Solicitud de cotizacion telefonica",
+        "Solicitud de cotizacion por WhatsApp" if whatsapp else "Solicitud de cotizacion telefonica",
         "Empresa: " + empresa,
         "RUT: " + rut,
         "Contacto: " + nombre,
         "Correo: " + correo,
         "Telefono: " + telefono,
         "Direccion: " + str(negocio.get("direccion_entrega") or ""),
-        "Call ID: " + call_id,
+        ("Chat ID: " + chat_id) if whatsapp else ("Call ID: " + call_id),
         "",
         "PRODUCTOS SOLICITADOS:",
     ]
@@ -451,10 +465,10 @@ def preparar_registros_cotizacion_sandbox(
         contacto_data["Account_Name"] = {"id": account_id}
 
     deal_data = {
-        "Deal_Name": "Cotizacion telefonica - " + empresa,
+        "Deal_Name": ("Cotizacion WhatsApp - " if whatsapp else "Cotizacion telefonica - ") + empresa,
         "Stage": "Pendiente por cotizar",
-        "Type": "Llamada telef\u00f3nica",
-        "Lead_Source": "Llamada entrante",
+        "Type": "Whatsapp" if whatsapp else "Llamada telef\u00f3nica",
+        "Lead_Source": "Chat Whatsapp" if whatsapp else "Llamada entrante",
         "Retell_Call_ID": call_id,
         "Cantidad_de_productos": len(productos),
         "Description": "\n".join(descripcion),

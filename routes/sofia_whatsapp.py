@@ -79,3 +79,17 @@ def mensaje_whatsapp():
         "action": "reply",
         "replies": [resultado["respuesta"]],
     })
+
+
+@bp.post("/cron/sofia/whatsapp")
+def cron_whatsapp():
+    from utils.security import cron_autorizado
+    # No admitir secretos en la URL para esta nueva ruta.
+    if not request.headers.get("X-Cron-Secret") or not cron_autorizado():
+        return jsonify({"error": "no_autorizado"}), 401
+    from services.sofia_whatsapp_produccion import procesar_whatsapp
+    resultado = procesar_whatsapp(
+        autorizar=True,
+        permitir_alta=request.headers.get("X-Sofia-Whatsapp-Operation") == "create",
+    )
+    return jsonify(resultado), 200 if resultado["estado"] in ("procesado", "desactivado") else 409

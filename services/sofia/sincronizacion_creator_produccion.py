@@ -368,7 +368,7 @@ def _filas_productos(productos):
     return subform
 
 
-def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id):
+def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id, *, canal="telefono"):
     subform = _filas_productos(borrador.get("productos"))
     if subform is None:
         return None
@@ -449,6 +449,12 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         "Importe": 1,
         "Listado_de_productos": subform,
     }
+    if canal == "whatsapp":
+        cabecera["Fuente_de_Posible_cliente"] = os.getenv("SOFIA_WHATSAPP_CREATOR_FUENTE", "").strip()
+        cabecera["Portal"] = os.getenv("SOFIA_WHATSAPP_CREATOR_PORTAL", "").strip()
+        if not cabecera["Fuente_de_Posible_cliente"] or not cabecera["Portal"]:
+            return None
+        cabecera["Lugar_de_entrega"] = borrador.get("negocio", {}).get("direccion_entrega") or "Santiago"
     if isinstance(asignado, dict) and asignado.get("name"):
         cabecera["Asignado_a"] = asignado["name"]
         cabecera["Apoyado_por"] = asignado["name"]
@@ -465,9 +471,10 @@ def _datos_licitacion(deal, borrador, account_id, contact_id, cliente_creator_id
         if str(owner.get("id") or "") != formato_final.LUIS_ID:
             return None
         cabecera["Propietario_de_negocio"] = formato_final.LUIS_NOMBRE
-        cabecera["Notas"] = formato_final.notas_creator(
-            borrador, deal.get("Description")
-        )
+        if canal == "telefono":
+            cabecera["Notas"] = formato_final.notas_creator(
+                borrador, deal.get("Description")
+            )
 
     cabecera["Probabilidad"] = int(probabilidad)
     return cabecera
@@ -593,6 +600,7 @@ def _enlace_creator(creator_id):
 def sincronizar_licitacion_sofia(
     *, deal_id, call_id, borrador, crm_token, conexion,
     creator_token=None, creator_get=None, creator_post=None, crm_put=None,
+    canal="telefono", solo_recuperar=False,
 ):
     """Sincroniza por ID de Deal. La función que llama debe autorizarla.
 
@@ -630,13 +638,27 @@ def sincronizar_licitacion_sofia(
     )
     if deal is None or deal.get("Retell_Call_ID") != call_id:
         return _estado("deal_crm_no_verificable")
-    if (
-        str(deal.get("Lead_Source") or "").strip().casefold()
-        != "llamada entrante"
-        or str(deal.get("Type") or "").strip().casefold()
-        != "llamada telef\u00f3nica"
-    ):
-        return _estado("deal_no_es_de_sofia")
+    if canal == "whatsapp":
+        import hashlib
+        import re
+        chat_id = borrador.get("chat_id")
+        if (borrador.get("canal") != "WhatsApp" or not isinstance(chat_id, str)
+                or not re.fullmatch(r"chat_[A-Za-z0-9_-]{1,123}", chat_id)
+                or call_id != "wa_" + hashlib.sha256((chat_id + "|cotizacion").encode()).hexdigest()
+                or borrador.get("clave_solicitud") != call_id
+                or deal.get("Type") != "Whatsapp"
+                or deal.get("Lead_Source") != "Chat Whatsapp"):
+            return _estado("deal_no_es_de_whatsapp")
+    elif canal != "telefono":
+        return _estado("canal_invalido")
+    else:
+        if (
+            str(deal.get("Lead_Source") or "").strip().casefold()
+            != "llamada entrante"
+            or str(deal.get("Type") or "").strip().casefold()
+            != "llamada telef\u00f3nica"
+        ):
+            return _estado("deal_no_es_de_sofia")
     account_id = _id((deal.get("Account_Name") or {}).get("id"))
     contact_id = _id((deal.get("Contact_Name") or {}).get("id"))
     if not account_id or not contact_id:
@@ -651,11 +673,13 @@ def sincronizar_licitacion_sofia(
     if existente["estado"] == "encontrado":
         creator_id = existente["id"]
     else:
+        if solo_recuperar:
+            return _estado("creator_ausente_revision_manual")
         if deal.get("Zoho_One_Negocio"):
             return _estado("enlace_crm_sin_licitacion_verificable")
 
         datos = _datos_licitacion(
-            deal, borrador, account_id, contact_id, None,
+            deal, borrador, account_id, contact_id, None, canal=canal,
         )
         if datos is None or not datos["Nombre_de_Trato"]:
             return _estado("licitacion_datos_incompletos")
@@ -689,6 +713,10 @@ def sincronizar_licitacion_sofia(
     fila = _creator_registro(creator_get, creator_token, "Licitaci_n_Report", creator_id)
     if fila is None or str(fila.get("ID_Deals_CRM") or "") != deal_id:
         return _estado("licitacion_no_verificable", "resultado_incierto")
+    if canal == "whatsapp":
+        if (fila.get("Portal") != os.getenv("SOFIA_WHATSAPP_CREATOR_PORTAL", "").strip()
+                or fila.get("Fuente_de_Posible_cliente") != os.getenv("SOFIA_WHATSAPP_CREATOR_FUENTE", "").strip()):
+            return _estado("canal_creator_no_verificado")
     productos_verificados = _verificar_productos(
         fila, borrador.get("productos")
     )
@@ -712,7 +740,7 @@ def sincronizar_licitacion_sofia(
 
     def _finalizar_vinculo():
         # Solo licitaciones dadas de alta en esta ejecucion.
-        if existente["estado"] == "ausente":
+        if existente["estado"] == "ausente" and canal == "telefono":
             from services.sofia.audio_registros import guardar_creator
             guardar_creator(
                 call_id, creator_id, fila,
@@ -726,6 +754,9 @@ def sincronizar_licitacion_sofia(
         if _id_enlace(actual) != creator_id:
             return _estado("enlace_crm_diferente")
         return _finalizar_vinculo()
+
+    if solo_recuperar:
+        return dict(resultado_vinculo, estado="vinculo_pendiente_revision")
 
     # Puede haber sido actualizado por un flujo de Creator desde la lectura anterior.
     lectura = _crm_registro(crm_get, crm_token, "Deals", deal_id, "id,Zoho_One_Negocio")

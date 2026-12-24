@@ -93,3 +93,16 @@ def cron_whatsapp():
         permitir_alta=request.headers.get("X-Sofia-Whatsapp-Operation") == "create",
     )
     return jsonify(resultado), 200 if resultado["estado"] in ("procesado", "desactivado") else 409
+
+
+@bp.post("/cron/sofia/whatsapp/recovery")
+def cron_whatsapp_recovery():
+    """Ruta separada del cron telefónico y del alta comercial manual."""
+    from utils.security import cron_autorizado
+    if not request.headers.get("X-Cron-Secret") or not cron_autorizado():
+        return jsonify({"error": "no_autorizado"}), 401
+    if request.headers.get("X-Sofia-Whatsapp-Operation"):
+        return jsonify({"error": "solo_lectura"}), 400
+    from services.sofia_whatsapp_recovery import recuperar_whatsapp
+    resultado = recuperar_whatsapp(autorizar=True)
+    return jsonify(resultado), 409 if resultado["estado"] == "bloqueado" else 200
